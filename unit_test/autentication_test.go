@@ -500,14 +500,17 @@ func TestLoginRejectsInvalidRequest(t *testing.T) {
 	}
 }
 
-func TestLoginReturnsNotFoundWhenEmailDoesNotExist(t *testing.T) {
-	auth := &authenticationStub{loginErr: errors.New("email_incorrect")}
+func TestLoginReturnsUnauthorizedWhenCredentialsAreInvalid(t *testing.T) {
+	auth := &authenticationStub{loginErr: constant.ErrInvalidCredentials}
 	jwt := &jwtStub{}
 
 	recorder := loginRequest(`{"email":"jane@example.com","password":"secret1"}`, auth, jwt)
 
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("expected status %d, got %d: %s", http.StatusNotFound, recorder.Code, recorder.Body.String())
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusUnauthorized, recorder.Code, recorder.Body.String())
+	}
+	if !bytes.Contains(recorder.Body.Bytes(), []byte(constant.ErrInvalidCredentials.Error())) {
+		t.Errorf("expected generic credential message, got %s", recorder.Body.String())
 	}
 	if auth.loginCalls != 1 {
 		t.Errorf("expected credential login to be called once, got %d", auth.loginCalls)
@@ -520,14 +523,33 @@ func TestLoginReturnsNotFoundWhenEmailDoesNotExist(t *testing.T) {
 	}
 }
 
-func TestLoginReturnsErrorWhenPasswordIsIncorrect(t *testing.T) {
-	auth := &authenticationStub{loginErr: errors.New("password_inccorrect")}
+func TestLoginUnknownEmailAndWrongPasswordLookIdentical(t *testing.T) {
+	// The service maps both cases to ErrInvalidCredentials; the HTTP layer
+	// must not add anything that tells them apart.
+	unknown := loginRequest(`{"email":"nobody@example.com","password":"secret1"}`,
+		&authenticationStub{loginErr: constant.ErrInvalidCredentials}, &jwtStub{})
+	wrong := loginRequest(`{"email":"jane@example.com","password":"wrongpass"}`,
+		&authenticationStub{loginErr: constant.ErrInvalidCredentials}, &jwtStub{})
+
+	if unknown.Code != http.StatusUnauthorized || wrong.Code != http.StatusUnauthorized {
+		t.Fatalf("both cases must be 401, got %d and %d", unknown.Code, wrong.Code)
+	}
+	if unknown.Body.String() != wrong.Body.String() {
+		t.Fatalf("bodies must be identical:\n%s\n%s", unknown.Body.String(), wrong.Body.String())
+	}
+}
+
+func TestLoginReturnsInternalErrorWhenLookupFails(t *testing.T) {
+	auth := &authenticationStub{loginErr: errors.New("connection refused")}
 	jwt := &jwtStub{}
 
 	recorder := loginRequest(`{"email":"jane@example.com","password":"wrongpass"}`, auth, jwt)
 
 	if recorder.Code != http.StatusInternalServerError {
 		t.Fatalf("expected status %d, got %d: %s", http.StatusInternalServerError, recorder.Code, recorder.Body.String())
+	}
+	if bytes.Contains(recorder.Body.Bytes(), []byte("connection refused")) {
+		t.Errorf("internal error details must not leak: %s", recorder.Body.String())
 	}
 	if auth.loginCalls != 1 {
 		t.Errorf("expected credential login to be called once, got %d", auth.loginCalls)

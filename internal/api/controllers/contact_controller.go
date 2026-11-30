@@ -13,12 +13,21 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type ContactController struct {
-	contacts interfaces.IContacts
+// PresenceChecker reports whether a user currently has a live realtime
+// connection (implemented by services.RealtimeHub).
+type PresenceChecker interface {
+	IsOnline(userID uint) bool
 }
 
-func NewContactController(contacts interfaces.IContacts) *ContactController {
-	return &ContactController{contacts: contacts}
+type ContactController struct {
+	contacts interfaces.IContacts
+	presence PresenceChecker
+}
+
+// NewContactController wires the contact endpoints. presence may be nil, in
+// which case GET /contacts omits the `online` field.
+func NewContactController(contacts interfaces.IContacts, presence PresenceChecker) *ContactController {
+	return &ContactController{contacts: contacts, presence: presence}
 }
 
 func (c *ContactController) ListContacts(ctx *gin.Context) {
@@ -31,6 +40,12 @@ func (c *ContactController) ListContacts(ctx *gin.Context) {
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
+	}
+	if c.presence != nil {
+		for i := range contacts {
+			online := contacts[i].UserID > 0 && c.presence.IsOnline(uint(contacts[i].UserID))
+			contacts[i].Online = &online
+		}
 	}
 	utils.SuccessResponse(ctx, http.StatusOK, contacts)
 }

@@ -41,15 +41,37 @@ func NewS3StorageFromConfig(cfg config.S3Config) (*S3Storage, error) {
 		}),
 	}
 	if cfg.EndpointURL != "" {
-		endpoint, err := url.Parse(cfg.EndpointURL)
-		if err != nil || endpoint.Host == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
+		if !isHTTPURL(cfg.EndpointURL) {
 			return nil, errors.New("S3 endpoint must be an absolute HTTP or HTTPS URL")
 		}
 		options.BaseEndpoint = aws.String(cfg.EndpointURL)
 		options.UsePathStyle = true
 	}
 
-	return NewS3Storage(s3.New(options), cfg.Bucket)
+	store, err := NewS3Storage(s3.New(options), cfg.Bucket)
+	if err != nil {
+		return nil, err
+	}
+
+	// Presigned URLs are fetched by clients directly, so they may need a host
+	// that differs from the one the backend itself reaches (e.g. 127.0.0.1 is
+	// the phone itself for a mobile client). The signature covers the host,
+	// so the URL must be signed for the public endpoint, not rewritten later.
+	if cfg.PublicEndpointURL != "" {
+		if !isHTTPURL(cfg.PublicEndpointURL) {
+			return nil, errors.New("S3 public endpoint must be an absolute HTTP or HTTPS URL")
+		}
+		publicOptions := options
+		publicOptions.BaseEndpoint = aws.String(cfg.PublicEndpointURL)
+		publicOptions.UsePathStyle = true
+		store.PresignClient = s3.NewPresignClient(s3.New(publicOptions))
+	}
+	return store, nil
+}
+
+func isHTTPURL(raw string) bool {
+	endpoint, err := url.Parse(raw)
+	return err == nil && endpoint.Host != "" && (endpoint.Scheme == "http" || endpoint.Scheme == "https")
 }
 
 func NewS3Storage(client *s3.Client, bucket string) (*S3Storage, error) {

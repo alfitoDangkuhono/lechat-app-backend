@@ -3,26 +3,27 @@ package dto
 import "time"
 
 type ConversationDto struct {
-	ID                    string                  `json:"id"`
-	Type                  string                  `json:"type"`
-	Title                 *string                 `json:"title"`
-	MemberCount           int64                   `json:"member_count,omitempty"`
-	Members               []ConversationMemberDto `json:"members" gorm:"-"`
-	CreatedAt             time.Time               `json:"created_at"`
-	UpdatedAt             time.Time               `json:"updated_at"`
-	LastMessageID         *string                 `json:"last_message_id"`
-	LastMessageBody       *string                 `json:"last_message_body"`
-	LastMessageType       *string                 `json:"last_message_type"`
-	LastMessageEncrypted  bool                    `json:"last_message_encrypted"`
-	LastMessageAt         *time.Time              `json:"last_message_at"`
-	UnreadMessageCount    int64                   `json:"unread_message_count"`
+	ID                   string                  `json:"id"`
+	Type                 string                  `json:"type"`
+	Title                *string                 `json:"title"`
+	MemberCount          int64                   `json:"member_count,omitempty"`
+	Members              []ConversationMemberDto `json:"members" gorm:"-"`
+	CreatedAt            time.Time               `json:"created_at"`
+	UpdatedAt            time.Time               `json:"updated_at"`
+	LastMessageID        *string                 `json:"last_message_id"`
+	LastMessageBody      *string                 `json:"last_message_body"`
+	LastMessageType      *string                 `json:"last_message_type"`
+	LastMessageEncrypted bool                    `json:"last_message_encrypted"`
+	LastMessageAt        *time.Time              `json:"last_message_at"`
+	UnreadMessageCount   int64                   `json:"unread_message_count"`
 }
 
+// ConversationCreationDto is the result of POST /conversations: the
+// conversation in the same shape as a GET /conversations item, plus whether it
+// was newly created (false when an existing direct chat was reopened).
 type ConversationCreationDto struct {
-	ID          string  `json:"id"`
-	Type        string  `json:"type"`
-	Title       *string `json:"title"`
-	MemberCount int64   `json:"member_count"`
+	Conversation ConversationDto `json:"conversation"`
+	Created      bool            `json:"created"`
 }
 
 type ConversationMemberDto struct {

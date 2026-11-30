@@ -81,6 +81,23 @@ func (h *RealtimeHub) Leave(client *RealtimeClient, conversationID string) {
 	}
 }
 
+// IsOnline reports whether userID has at least one live WebSocket connection
+// on this server instance.
+func (h *RealtimeHub) IsOnline(userID uint) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for client := range h.clients {
+		if client.userID == userID {
+			select {
+			case <-client.done:
+			default:
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (h *RealtimeHub) IsJoined(client *RealtimeClient, conversationID string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

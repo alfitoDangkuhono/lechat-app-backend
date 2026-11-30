@@ -33,8 +33,7 @@ func (r *AuthenticationRepository) FindEmailLogin(email string) (dto.LoginDto, e
 	err := r.db.Table("users").
 		Select("id", "username", "email", "password").
 		Where("email = ?", email).
-		Limit(1).
-		Scan(&login).Error
+		Take(&login).Error // Take (not Scan) so a missing email yields gorm.ErrRecordNotFound
 
 	return login, err
 }

@@ -89,7 +89,7 @@ func main() {
 	authenticationController := controllers.NewAuthenticationController(authenticationService, jwtService, avatarService)
 	avatarController := controllers.NewAvatarController(avatarService)
 	chatController := controllers.NewChatController(chatService, realtimeHub)
-	contactController := controllers.NewContactController(contactService)
+	contactController := controllers.NewContactController(contactService, realtimeHub)
 	realtimeController := controllers.NewRealtimeController(
 		chatService,
 		jwtService,

@@ -1,6 +1,7 @@
 package controllers_test
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -93,7 +94,7 @@ func getPublicKeyContacts(contact *contactStub, jwtService *jwtStub, userId, aut
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 
-	routes.ContactRoutes(router, jwtService, controllers.NewContactController(contact))
+	routes.ContactRoutes(router, jwtService, controllers.NewContactController(contact, nil))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/contacts/"+userId+"/keys", nil)
 	if authorization != "" {
@@ -193,5 +194,42 @@ func TestFindContactPublicKeys(t *testing.T) {
 				t.Fatalf("expected body to contains %q, got %s", tt.wantBody, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestListContactsReportsPresenceFromRealtimeHub(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	hub := services.NewRealtimeHub()
+	hub.Register(7) // contact 7 has a live connection, contact 8 does not
+
+	contact := &contactStub{contacts: []dto.ContactDto{
+		{UserID: 7, Username: "nadia", Status: "accepted"},
+		{UserID: 8, Username: "raka", Status: "accepted"},
+	}}
+	router := gin.New()
+	routes.ContactRoutes(router, &jwtStub{claims: &models.JwtClaims{UserId: 42}}, controllers.NewContactController(contact, hub))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/contacts", nil)
+	req.Header.Set("Authorization", "Bearer token-valid")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Data []struct {
+			UserID int64 `json:"user_id"`
+			Online *bool `json:"online"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if len(body.Data) != 2 || body.Data[0].Online == nil || body.Data[1].Online == nil {
+		t.Fatalf("every contact must carry an online flag: %s", rec.Body.String())
+	}
+	if !*body.Data[0].Online || *body.Data[1].Online {
+		t.Fatalf("online = [%v %v], want [true false]", *body.Data[0].Online, *body.Data[1].Online)
 	}
 }

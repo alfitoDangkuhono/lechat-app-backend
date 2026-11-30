@@ -66,6 +66,35 @@ func TestNewS3StorageFromConfig(t *testing.T) {
 	}
 }
 
+func TestNewS3StorageFromConfigSignsPresignedURLsForPublicEndpoint(t *testing.T) {
+	store, err := storage.NewS3StorageFromConfig(config.S3Config{
+		EndpointURL:       "http://127.0.0.1:9003",
+		PublicEndpointURL: "https://files.lechat.example",
+		Region:            "us-east-1",
+		AccessKeyID:       "test-access-key",
+		SecretAccessKey:   "test-secret-key",
+		Bucket:            "test-bucket",
+	})
+	if err != nil {
+		t.Fatalf("NewS3StorageFromConfig() error = %v", err)
+	}
+
+	upload, err := store.PresignUpload(context.Background(), "avatars/42/avatar.png", "image/png", time.Minute)
+	if err != nil {
+		t.Fatalf("PresignUpload() error = %v", err)
+	}
+	if !strings.HasPrefix(upload.URL, "https://files.lechat.example/test-bucket/avatars/42/avatar.png?") {
+		t.Errorf("PresignUpload() URL = %q, want the public endpoint", upload.URL)
+	}
+	download, err := store.PresignDownload(context.Background(), "avatars/42/avatar.png", time.Minute)
+	if err != nil {
+		t.Fatalf("PresignDownload() error = %v", err)
+	}
+	if !strings.HasPrefix(download.URL, "https://files.lechat.example/test-bucket/") {
+		t.Errorf("PresignDownload() URL = %q, want the public endpoint", download.URL)
+	}
+}
+
 func TestNewS3StorageFromConfigRejectsInvalidSettings(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -86,6 +115,17 @@ func TestNewS3StorageFromConfigRejectsInvalidSettings(t *testing.T) {
 				AccessKeyID:     "test-access-key",
 				SecretAccessKey: "test-secret-key",
 				Bucket:          "test-bucket",
+			},
+		},
+		{
+			name: "invalid public endpoint",
+			config: config.S3Config{
+				EndpointURL:       "http://localhost:9000",
+				PublicEndpointURL: "files.lechat.example",
+				Region:            "us-east-1",
+				AccessKeyID:       "test-access-key",
+				SecretAccessKey:   "test-secret-key",
+				Bucket:            "test-bucket",
 			},
 		},
 	}
