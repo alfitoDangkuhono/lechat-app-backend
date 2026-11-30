@@ -23,10 +23,19 @@ var uuidPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 type ChatController struct {
 	chat interfaces.IChat
 	hub  *services.RealtimeHub
+	// onMemberRemoved lets realtime features (group calls) react when a
+	// member leaves or is removed from a group.
+	onMemberRemoved func(conversationID string, userID uint)
 }
 
 func NewChatController(chat interfaces.IChat, hub *services.RealtimeHub) *ChatController {
 	return &ChatController{chat: chat, hub: hub}
+}
+
+// SetMemberRemovedHook registers fn to run after a member left or was removed
+// from a group conversation.
+func (c *ChatController) SetMemberRemovedHook(fn func(conversationID string, userID uint)) {
+	c.onMemberRemoved = fn
 }
 
 func (c *ChatController) CreateConversation(ctx *gin.Context) {
@@ -373,6 +382,9 @@ func (c *ChatController) RemoveMember(ctx *gin.Context) {
 		return
 	}
 	c.broadcastMemberRemoved(conversationID, result.UserID, claims.UserId, result.Status)
+	if c.onMemberRemoved != nil {
+		c.onMemberRemoved(conversationID, result.UserID)
+	}
 	utils.SuccessResponse(ctx, http.StatusOK, result)
 }
 

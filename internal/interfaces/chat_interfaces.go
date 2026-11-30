@@ -21,6 +21,8 @@ type IChat interface {
 	ListGroupInvitations(userID uint) ([]dto.GroupInvitationDto, error)
 	RespondToGroupInvitation(userID uint, invitationID string, accept bool) (dto.MembershipDto, error)
 	ActiveMemberIDs(conversationID string) ([]uint, error)
+	CallParticipants(userID uint, conversationID string) (string, []dto.ConversationMemberDto, error)
+	ActiveGroupConversationIDs(userID uint) ([]string, error)
 	UploadGroupKeys(userID uint, conversationID string, req request.UploadGroupKeysRequest) error
 	GetMyGroupKey(userID uint, conversationID string, keyVersion *int) (dto.ConversationGroupKeyDto, error)
 }

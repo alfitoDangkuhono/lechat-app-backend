@@ -120,6 +120,9 @@ func TestRealtimeSocketAuthenticatesAndBroadcastsMessages(t *testing.T) {
 	if event["type"] != "auth.ok" {
 		t.Fatalf("auth event type = %v, want auth.ok", event["type"])
 	}
+	if err := conn.ReadJSON(&event); err != nil || event["type"] != "call.group_calls" {
+		t.Fatalf("read group calls snapshot: %v %#v", err, event)
+	}
 
 	conversationID := "123e4567-e89b-12d3-a456-426614174000"
 	if err := conn.WriteJSON(map[string]interface{}{
@@ -186,6 +189,9 @@ func TestReadReceiptIsSentToMessageSenderOutsideJoinedRoom(t *testing.T) {
 		}
 		if event["type"] != "auth.ok" {
 			t.Fatalf("auth event type = %v, want auth.ok", event["type"])
+		}
+		if err := conn.ReadJSON(&event); err != nil || event["type"] != "call.group_calls" {
+			t.Fatalf("read group calls snapshot: %v %#v", err, event)
 		}
 		return conn
 	}

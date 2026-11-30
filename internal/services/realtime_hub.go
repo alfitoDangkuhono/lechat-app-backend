@@ -171,6 +171,33 @@ func (h *RealtimeHub) BroadcastUsers(allowedUserIDs []uint, event interface{}) e
 	return nil
 }
 
+// SendUserExcept delivers event to every socket of userID except the given one
+// (typically the socket that originated the event).
+func (h *RealtimeHub) SendUserExcept(userID uint, except *RealtimeClient, event interface{}) error {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("marshal realtime event: %w", err)
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for client := range h.clients {
+		if client.userID != userID || client == except {
+			continue
+		}
+		select {
+		case <-client.done:
+		case client.send <- payload:
+		default:
+			client.stop()
+		}
+	}
+	return nil
+}
+
+func (c *RealtimeClient) UserID() uint {
+	return c.userID
+}
+
 func (c *RealtimeClient) SendQueue() <-chan []byte {
 	return c.send
 }

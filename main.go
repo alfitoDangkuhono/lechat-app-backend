@@ -96,6 +96,7 @@ func main() {
 		realtimeHub,
 		config.CORS_CONFIG.AllowOrigins,
 	)
+	chatController.SetMemberRemovedHook(realtimeController.GroupMemberRemoved)
 	// Routes
 	routes.Routes(router, authenticationController, jwtService, chatController)
 	routes.ProfileAvatarRoutes(router, jwtService, avatarController)

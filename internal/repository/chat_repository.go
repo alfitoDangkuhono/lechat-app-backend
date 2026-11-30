@@ -346,6 +346,36 @@ func (r *ChatRepository) ListGroupMembers(userID uint, conversationID string) ([
 	return members, err
 }
 
+// CallParticipants returns the conversation type and its active members,
+// provided userID is an active member (and, for direct conversations, still an
+// accepted contact). Used to authorize and relay WebRTC call signaling.
+func (r *ChatRepository) CallParticipants(userID uint, conversationID string) (string, []dto.ConversationMemberDto, error) {
+	access, err := r.requireActiveMember(userID, conversationID)
+	if err != nil {
+		return "", nil, err
+	}
+
+	members := make([]dto.ConversationMemberDto, 0, 2)
+	err = r.db.Table("conversations_members AS member").
+		Select("users.id AS user_id, users.username, COALESCE(users.first_name, '') AS first_name, COALESCE(users.last_name, '') AS last_name, member.role").
+		Joins("JOIN users ON users.id = member.user_id").
+		Where("member.conversation_id = ? AND member.left_at IS NULL", conversationID).
+		Find(&members).Error
+	return access.Type, members, err
+}
+
+// ActiveGroupConversationIDs lists the group conversations userID is an
+// active member of.
+func (r *ChatRepository) ActiveGroupConversationIDs(userID uint) ([]string, error) {
+	ids := make([]string, 0)
+	err := r.db.Table("conversations_members AS member").
+		Select("member.conversation_id").
+		Joins("JOIN conversations AS conversation ON conversation.id = member.conversation_id").
+		Where("member.user_id = ? AND member.left_at IS NULL AND conversation.type = 'group'", userID).
+		Find(&ids).Error
+	return ids, err
+}
+
 func (r *ChatRepository) ListMessages(userID uint, conversationID, beforeID string, limit int) ([]dto.MessageDto, error) {
 	if _, err := r.requireActiveMember(userID, conversationID); err != nil {
 		return nil, err
