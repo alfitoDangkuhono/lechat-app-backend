@@ -90,8 +90,11 @@ func NewChatRepository(db *gorm.DB) *ChatRepository {
 	return &ChatRepository{db: db}
 }
 
-func (r *ChatRepository) CreateConversation(userID uint, req request.CreateConversationRequest, memberIDs []uint) (string, error) {
+// CreateConversation returns the conversation id and whether a new row was
+// created (false when an existing direct conversation was reopened).
+func (r *ChatRepository) CreateConversation(userID uint, req request.CreateConversationRequest, memberIDs []uint) (string, bool, error) {
 	var conversationID string
+	created := false
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		var existingUsers int64
 		if err := tx.Model(&models.Users{}).Where("id IN ?", memberIDs).Count(&existingUsers).Error; err != nil {
@@ -198,9 +201,13 @@ func (r *ChatRepository) CreateConversation(userID uint, req request.CreateConve
 				Role:           role,
 			})
 		}
-		return tx.Table("conversations_members").Create(&members).Error
+		if err := tx.Table("conversations_members").Create(&members).Error; err != nil {
+			return err
+		}
+		created = true
+		return nil
 	})
-	return conversationID, err
+	return conversationID, created, err
 }
 
 func directUserID(conversationType string, memberIDs []uint, index int) *uint {
@@ -211,6 +218,31 @@ func directUserID(conversationType string, memberIDs []uint, index int) *uint {
 }
 
 func (r *ChatRepository) ListConversations(userID uint) ([]dto.ConversationDto, error) {
+	return r.listConversations(userID, "")
+}
+
+// GetConversation returns one conversation in exactly the shape of a
+// GET /conversations item (preview fields + members), visible to userID.
+func (r *ChatRepository) GetConversation(userID uint, conversationID string) (dto.ConversationDto, error) {
+	conversations, err := r.listConversations(userID, conversationID)
+	if err != nil {
+		return dto.ConversationDto{}, err
+	}
+	if len(conversations) == 0 {
+		return dto.ConversationDto{}, gorm.ErrRecordNotFound
+	}
+	return conversations[0], nil
+}
+
+// listConversations lists the user's visible conversations; a non-empty
+// conversationID narrows the result to that conversation.
+func (r *ChatRepository) listConversations(userID uint, conversationID string) ([]dto.ConversationDto, error) {
+	conversationFilter := ""
+	args := []interface{}{userID, userID, userID}
+	if conversationID != "" {
+		conversationFilter = "WHERE c.id = ?"
+		args = append(args, conversationID)
+	}
 	var conversations []dto.ConversationDto
 	err := r.db.Raw(`
 		SELECT
@@ -256,8 +288,9 @@ func (r *ChatRepository) ListConversations(userID uint) ([]dto.ConversationDto, 
 			ORDER BY created_at DESC, id DESC
 			LIMIT 1
 		) AS latest ON TRUE
+		`+conversationFilter+`
 		ORDER BY COALESCE(latest.created_at, c.created_at) DESC, c.id DESC
-	`, userID, userID, userID).Scan(&conversations).Error
+	`, args...).Scan(&conversations).Error
 	if err != nil || len(conversations) == 0 {
 		return conversations, err
 	}
@@ -291,6 +324,9 @@ func (r *ChatRepository) ListConversations(userID uint) ([]dto.ConversationDto, 
 			LastName:  participant.LastName,
 			Role:      participant.Role,
 		})
+	}
+	for i := range conversations {
+		conversations[i].MemberCount = int64(len(conversations[i].Members))
 	}
 	return conversations, err
 }
@@ -1001,8 +1037,8 @@ func (r *ChatRepository) UploadGroupKeys(userID uint, conversationID string, req
 
 		// Rotation may only advance the epoch by one so a member cannot poison
 		// the group with an arbitrary future key_version (GET /keys/me serves
-		// the highest version). Overwriting the current version stays allowed
-		// because re-wrapping for a new member reuses the same epoch.
+		// the highest version). Re-using the current version stays allowed so a
+		// new member can be wrapped into the active epoch.
 		var currentMaxVersion int
 		err = tx.Table("conversation_group_keys").
 			Select("COALESCE(MAX(key_version), 0)").
@@ -1031,21 +1067,26 @@ func (r *ChatRepository) UploadGroupKeys(userID uint, conversationID string, req
 			return constant.ErrChatInvalidRequest
 		}
 
+		// Existing rows are never overwritten: two concurrent rotations to the
+		// same key_version would otherwise leave members holding different raw
+		// keys for one epoch. A conflicting row makes the whole batch fail with
+		// 409 and the transaction rolls back, so the loser re-reads the latest
+		// version and retries with max + 1.
+		var inserted int64
 		for _, item := range req.Keys {
-			err := tx.Exec(`
+			result := tx.Exec(`
 				INSERT INTO conversation_group_keys (
 					conversation_id, key_version, user_id, sender_id, encrypted_key, iv, created_at
 				) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-				ON CONFLICT (conversation_id, key_version, user_id)
-				DO UPDATE SET
-					sender_id = EXCLUDED.sender_id,
-					encrypted_key = EXCLUDED.encrypted_key,
-					iv = EXCLUDED.iv,
-					created_at = CURRENT_TIMESTAMP
-			`, conversationID, req.KeyVersion, item.UserID, userID, item.EncryptedKey, item.IV).Error
-			if err != nil {
-				return err
+				ON CONFLICT (conversation_id, key_version, user_id) DO NOTHING
+			`, conversationID, req.KeyVersion, item.UserID, userID, item.EncryptedKey, item.IV)
+			if result.Error != nil {
+				return result.Error
 			}
+			inserted += result.RowsAffected
+		}
+		if inserted != int64(len(req.Keys)) {
+			return constant.ErrChatKeyVersionConflict
 		}
 		return nil
 	})

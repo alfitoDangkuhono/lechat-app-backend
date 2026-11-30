@@ -47,8 +47,9 @@ func (c *ChatController) CreateConversation(ctx *gin.Context) {
 		return
 	}
 	utils.SuccessResponse(ctx, http.StatusCreated, gin.H{
-		"id":           conversation.ID,
-		"conversation": conversation,
+		"id":           conversation.Conversation.ID,
+		"conversation": conversation.Conversation,
+		"created":      conversation.Created,
 	})
 }
 
@@ -371,7 +372,32 @@ func (c *ChatController) RemoveMember(ctx *gin.Context) {
 		writeChatServiceError(ctx, err)
 		return
 	}
+	c.broadcastMemberRemoved(conversationID, result.UserID, claims.UserId, result.Status)
 	utils.SuccessResponse(ctx, http.StatusOK, result)
+}
+
+// broadcastMemberRemoved notifies the remaining active members and the removed
+// user. It goes through BroadcastUsers (not the room) so the removed user gets
+// it even when not joined, and so the owner can rotate the group key when a
+// member left on their own (removed_by == user_id).
+func (c *ChatController) broadcastMemberRemoved(conversationID string, userID, removedBy uint, status string) {
+	if c.hub == nil {
+		return
+	}
+	recipients := []uint{userID}
+	if remaining, err := c.chat.ActiveMemberIDs(conversationID); err == nil {
+		recipients = append(recipients, remaining...)
+	}
+	_ = c.hub.BroadcastUsers(recipients, realtimeEvent{
+		Type:           "conversation.member_removed",
+		ConversationID: conversationID,
+		Data: gin.H{
+			"conversation_id": conversationID,
+			"user_id":         userID,
+			"removed_by":      removedBy,
+			"status":          status,
+		},
+	})
 }
 
 func (c *ChatController) UploadGroupKeys(ctx *gin.Context) {

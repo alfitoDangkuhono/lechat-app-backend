@@ -122,16 +122,15 @@ func (s *ChatService) CreateConversation(userID uint, req request.CreateConversa
 		req.Title = &title
 	}
 
-	conversationID, err := s.chatRepository.CreateConversation(userID, req, memberIDs)
+	conversationID, created, err := s.chatRepository.CreateConversation(userID, req, memberIDs)
 	if err != nil {
 		return dto.ConversationCreationDto{}, err
 	}
-	return dto.ConversationCreationDto{
-		ID:          conversationID,
-		Type:        req.Type,
-		Title:       req.Title,
-		MemberCount: int64(len(memberIDs)),
-	}, nil
+	conversation, err := s.chatRepository.GetConversation(userID, conversationID)
+	if err != nil {
+		return dto.ConversationCreationDto{}, err
+	}
+	return dto.ConversationCreationDto{Conversation: conversation, Created: created}, nil
 }
 
 func (s *ChatService) ListConversations(userID uint) ([]dto.ConversationDto, error) {

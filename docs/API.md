@@ -260,6 +260,54 @@ The value must be standard (not URL-safe) base64 that decodes to exactly 65 byte
 
 Returns `400` for a non-numeric ID and `404` when the user does not exist or has not uploaded a key. The backend never creates keys on behalf of clients. The legacy `GET /contacts/{user_id}/keys` endpoint still exists. Note that encryption AAD and fingerprints still use canonical usernames, not user IDs.
 
+## Group keys (E2EE)
+
+Group chat messages can be end-to-end encrypted using epoch symmetric keys wrapped pairwise for each active group member.
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| `POST` | `/conversations/{conversation_id}/keys` | Access token | Distribute wrapped group epoch keys to members |
+| `GET` | `/conversations/{conversation_id}/keys/me` | Access token | Get caller's wrapped group key for an epoch |
+
+### Upload group keys — `POST /conversations/{conversation_id}/keys`
+
+```json
+{
+  "key_version": 1,
+  "keys": [
+    {
+      "user_id": 10,
+      "encrypted_key": "<base64 48-byte: 32-byte key + 16-byte tag>",
+      "iv": "<base64 12-byte IV>"
+    }
+  ]
+}
+```
+
+The caller must be an active member of the group conversation. All `user_id` values in `keys` must be active members. `encrypted_key` must decode to exactly 48 bytes, and `iv` to 12 bytes using standard canonical base64. Success is `200 OK`.
+
+### Get my group key — `GET /conversations/{conversation_id}/keys/me?key_version={key_version}`
+
+Query parameter `key_version` is optional; if omitted, returns the highest/latest epoch key available for the caller. Success:
+
+```json
+{
+  "code": 200,
+  "message": "success",
+  "data": {
+    "conversation_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+    "key_version": 1,
+    "sender_id": 7,
+    "sender_username": "nadia",
+    "encrypted_key": "<base64>",
+    "iv": "<base64>",
+    "created_at": "2026-11-23T10:00:00Z"
+  }
+}
+```
+
+Returns `404` if no group key has been shared for the user in this group, and `403` if the user is not an active member.
+
 ## Contacts
 
 All contact endpoints require an access token. Contact requests are sent by the target user's exact phone number. Accept, reject, and remove operations use positive user IDs. Direct conversations are available only while both participants have an accepted contact relationship.
@@ -419,8 +467,21 @@ Which payload shape is accepted is decided by the stored `conversation.type`, ne
   }
   ```
 
-- **Group** — legacy plaintext format; encryption fields are rejected:
+- **Group** — encrypted format (new) or legacy plaintext format:
 
+  Encrypted:
+  ```json
+  {
+    "client_message_id": "123e4567-e89b-12d3-a456-426614174002",
+    "type": "text",
+    "encryption_version": 1,
+    "key_version": 1,
+    "ciphertext": "<base64 ciphertext and tag>",
+    "iv": "<base64 12 byte>"
+  }
+  ```
+
+  Legacy plaintext:
   ```json
   {
     "client_message_id": "123e4567-e89b-12d3-a456-426614174002",

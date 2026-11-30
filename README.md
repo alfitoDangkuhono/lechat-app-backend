@@ -71,6 +71,12 @@ Jalankan migrasi SQL pada database PostgreSQL sebelum memulai aplikasi, dengan u
 9. `internal/database/migrations/20261103133900_contacts.up.sql`
 10. `internal/database/migrations/20261103140000_group_invitations.up.sql`
 11. `internal/database/migrations/20261104130000_message_replies.up.sql`
+12. `internal/database/migrations/20261105023729_add_column_about_users_table.up.sql`
+13. `internal/database/migrations/20261117023338_add_column_attribute_e2ee_table_message.up.sql`
+14. `internal/database/migrations/20261117032025_add_column_public_keys_table_users.up.sql`
+15. `internal/database/migrations/20261119000000_e2ee_direct_contract_iter1.up.sql`
+16. `internal/database/migrations/20261120000000_backfill_public_key_updated_at.up.sql`
+17. `internal/database/migrations/20261123000000_e2ee_group_contract_iter2.up.sql`
 
 Migrasi `20261103070000_chat_hardening` menambah constraint pasangan pengguna direct. Setiap percakapan `direct` harus dibuat dengan `direct_user_low` dan `direct_user_high` berisi ID pengguna terurut (nilai rendah terlebih dahulu); keduanya harus menjadi anggota percakapan. Migrasi `20261103133900_contacts` menambah pertemanan dan mensyaratkan kontak berstatus `accepted` untuk chat direct. Percakapan direct lama yang tidak memiliki relasi kontak accepted tidak tampil/dapat digunakan sampai kedua pengguna berteman. Untuk pengiriman ulang yang idempotent, klien perlu mengirim `client_message_id` yang sama pada retry. Lampiran menyimpan `storage_key` dan metadata di database; isi file tetap perlu disimpan di object storage.
 
@@ -119,9 +125,15 @@ Semua endpoint chat dan kontak membutuhkan access token pada header `Authorizati
 - `DELETE /api/v1/contacts/:user_id/requests` menolak permintaan masuk dari pengguna tersebut.
 - `DELETE /api/v1/contacts/:user_id` menghapus pertemanan yang sudah diterima.
 
+- `PUT /api/v1/keys/me` mengunggah atau merotasi public identity key P-256 milik pengguna sendiri.
+- `GET /api/v1/users/:user_id/key` mengambil public identity key milik pengguna lain berdasarkan user ID numerik.
+
 - `POST /api/v1/conversations` membuat percakapan. Body berisi `type` (`direct` atau `group`), `member_ids` (ID pengguna selain pembuat; minimal satu), dan `title` opsional untuk grup. Direct yang sama akan menggunakan percakapan yang sudah ada.
 - `GET /api/v1/conversations` mengambil daftar percakapan beserta pesan terakhir dan jumlah pesan belum dibaca.
-- `POST /api/v1/conversations/:conversation_id/messages` mengirim pesan teks dengan `client_message_id` UUID yang harus dipakai ulang saat retry dan `body`. Pengiriman media menunggu integrasi upload storage.
+- `POST /api/v1/conversations/:conversation_id/keys` mengunggah dan mendistribusikan wrapped group key (AES-256 epoch key) untuk setiap anggota aktif grup.
+- `GET /api/v1/conversations/:conversation_id/keys/me?key_version={key_version}` mengambil wrapped group key milik pengguna terautentikasi (default epoch terbaru).
+- `POST /api/v1/conversations/:conversation_id/messages` mengirim pesan (direct wajib terenkripsi; grup mendukung format terenkripsi dengan `encryption_version: 1`, `key_version: <int>`, `ciphertext`, dan `iv`, serta pesan legacy plaintext).
+- `POST /api/v1/conversations/:conversation_id/messages/ack` mengonfirmasi penerimaan dan penyimpanan ciphertext secara lokal di klien.
 - `GET /api/v1/conversations/:conversation_id/messages?limit=50&before_id=<uuid>` mengambil pesan terbaru. Nilai `next_before_id` pada respons dapat dipakai untuk mengambil halaman berikutnya.
 - `POST /api/v1/conversations/:conversation_id/delivered` dengan body `{"through_message_id":"<uuid>"}` mencatat pesan sampai cursor sebagai terkirim ke pengguna ini.
 - `POST /api/v1/conversations/:conversation_id/read` dengan body `{"through_message_id":"<uuid>"}` menandai pesan sampai cursor sebagai dibaca.

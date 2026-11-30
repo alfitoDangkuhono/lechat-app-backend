@@ -10,6 +10,9 @@ import (
 	"lechat-backend/internal/repository"
 	"lechat-backend/internal/request"
 	"lechat-backend/utils"
+	"sync"
+
+	"gorm.io/gorm"
 )
 
 type AuthenticationService struct {
@@ -32,17 +35,29 @@ func (s *AuthenticationService) Registration(req request.AddUserRequest) (models
 	return s.authenticationRepository.CreateUser(newUser)
 }
 
+var (
+	dummyPasswordHashOnce sync.Once
+	dummyPasswordHash     string
+)
+
+// CredentialLogin returns constant.ErrInvalidCredentials for both an unknown
+// email and a wrong password so callers cannot enumerate accounts. Other
+// errors (e.g. database failures) are returned as-is.
 func (s *AuthenticationService) CredentialLogin(email string, password string) (dto.LoginDto, error) {
-
 	login, err := s.authenticationRepository.FindEmailLogin(email)
-
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// Spend the same bcrypt work as a real comparison so response timing
+		// does not reveal whether the email exists.
+		dummyPasswordHashOnce.Do(func() { dummyPasswordHash = utils.HashPassword("lechat-dummy-password") })
+		utils.ComparePassword(dummyPasswordHash, password)
+		return dto.LoginDto{}, constant.ErrInvalidCredentials
+	}
 	if err != nil {
-		return dto.LoginDto{}, errors.New("email_incorrect")
+		return dto.LoginDto{}, err
 	}
 	if !utils.ComparePassword(login.Password, password) {
-		return dto.LoginDto{}, errors.New("password_inccorrect")
+		return dto.LoginDto{}, constant.ErrInvalidCredentials
 	}
-
 	return login, nil
 }
 

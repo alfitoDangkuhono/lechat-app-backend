@@ -45,6 +45,9 @@ type ConversationAccess struct {
 type ContactRequestOutcome struct {
 	Status      string `gorm:"column:status"`
 	RequestedBy uint   `gorm:"column:requested_by"`
+	// Inserted is true when the upsert created a new row (PostgreSQL xmax = 0)
+	// rather than resolving a conflict with an existing one.
+	Inserted bool `gorm:"column:inserted"`
 }
 
 type ConversationGroupKey struct {

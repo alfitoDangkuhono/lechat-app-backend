@@ -69,8 +69,6 @@ func (c *AuthenticationController) Register(ctx *gin.Context) {
 func (c *AuthenticationController) Login(ctx *gin.Context) {
 
 	var req request.LoginRequest
-	message := constant.ErrNotFoundEmail
-	code := 404
 
 	if err := ctx.ShouldBindJSON(&req); err != nil {
 		helpers.CustomValidationInput(ctx, err)
@@ -79,11 +77,13 @@ func (c *AuthenticationController) Login(ctx *gin.Context) {
 
 	login, err := c.iauthentication.CredentialLogin(req.Email, req.Password)
 	if err != nil {
-		if err.Error() == "password_inccorrect" {
-			message = constant.ErrIncorectPassword
-			code = 500
+		// Unknown email and wrong password share one status and message so
+		// the endpoint cannot be used to enumerate accounts.
+		if errors.Is(err, constant.ErrInvalidCredentials) {
+			utils.ErrorResponse(ctx, http.StatusUnauthorized, constant.ErrInvalidCredentials, nil)
+			return
 		}
-		utils.ErrorResponse(ctx, code, message, nil)
+		utils.ErrorResponse(ctx, http.StatusInternalServerError, constant.ErrInternalServer, nil)
 		return
 	}
 

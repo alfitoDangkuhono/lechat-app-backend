@@ -59,7 +59,7 @@ func (r *ContactRepository) RequestContactByPhone(userID uint, phone string) (ui
 				THEN CURRENT_TIMESTAMP
 				ELSE contacts.updated_at
 			END
-		RETURNING status, requested_by
+		RETURNING status, requested_by, (xmax = 0) AS inserted
 	`, low, high, userID, targetID).Scan(&outcome).Error
 	if err != nil {
 		return 0, "", err
@@ -67,7 +67,9 @@ func (r *ContactRepository) RequestContactByPhone(userID uint, phone string) (ui
 	if outcome.Status == "" {
 		return 0, "", gorm.ErrRecordNotFound
 	}
-	if outcome.Status == "pending" && outcome.RequestedBy == userID {
+	// A freshly inserted row is also pending+requested_by=userID, so only a
+	// conflict with an existing row counts as a duplicate request.
+	if !outcome.Inserted && outcome.Status == "pending" && outcome.RequestedBy == userID {
 		return 0, "", constant.ErrContactRequestPending
 	}
 	return targetID, outcome.Status, nil
@@ -174,6 +176,7 @@ func (r *ContactRepository) ListContactRequests(userID uint) ([]dto.ContactDto, 
 			COALESCE(users.last_name, '') AS last_name,
 			contact.status,
 			CASE WHEN contact.requested_by = ? THEN 'outgoing' ELSE 'incoming' END AS direction,
+			CASE WHEN contact.requested_by = ? THEN users.phone ELSE NULL END AS phone,
 			contact.created_at
 		FROM contacts AS contact
 		JOIN users
@@ -184,7 +187,7 @@ func (r *ContactRepository) ListContactRequests(userID uint) ([]dto.ContactDto, 
 		WHERE (contact.user_low = ? OR contact.user_high = ?)
 		  AND contact.status = 'pending'
 		ORDER BY contact.created_at DESC
-	`, userID, userID, userID, userID, userID).Scan(&requests).Error
+	`, userID, userID, userID, userID, userID, userID).Scan(&requests).Error
 	return requests, err
 }
 

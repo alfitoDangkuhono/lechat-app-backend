@@ -57,7 +57,7 @@ func TestChatQueryModelsMapDatabaseColumns(t *testing.T) {
 		{
 			name:    "contact request outcome",
 			model:   ContactRequestOutcome{},
-			columns: []string{"status", "requested_by"},
+			columns: []string{"status", "requested_by", "inserted"},
 		},
 	}
 
