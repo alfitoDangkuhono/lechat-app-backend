@@ -313,6 +313,17 @@ func (s *ChatService) RemoveMember(userID uint, conversationID string, memberID 
 	return s.chatRepository.RemoveMember(userID, conversationID, memberID)
 }
 
+func (s *ChatService) CallParticipants(userID uint, conversationID string) (string, []dto.ConversationMemberDto, error) {
+	if !uuidPattern.MatchString(conversationID) {
+		return "", nil, constant.ErrChatInvalidRequest
+	}
+	return s.chatRepository.CallParticipants(userID, conversationID)
+}
+
+func (s *ChatService) ActiveGroupConversationIDs(userID uint) ([]string, error) {
+	return s.chatRepository.ActiveGroupConversationIDs(userID)
+}
+
 func (s *ChatService) ActiveMemberIDs(conversationID string) ([]uint, error) {
 	return s.chatRepository.ActiveMemberIDs(conversationID)
 }

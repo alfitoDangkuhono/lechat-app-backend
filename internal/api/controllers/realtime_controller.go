@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -29,9 +30,12 @@ const (
 type RealtimeController struct {
 	chat     interfaces.IChat
 	jwt      interfaces.IJwtInterface
-	hub      *services.RealtimeHub
-	origins  map[string]struct{}
-	upgrader websocket.Upgrader
+	hub       *services.RealtimeHub
+	calls      *services.CallRegistry
+	groupCalls *services.GroupCallRegistry
+	callGrace time.Duration
+	origins   map[string]struct{}
+	upgrader  websocket.Upgrader
 }
 
 type realtimeFrame struct {
@@ -50,6 +54,17 @@ type realtimeFrame struct {
 	ReplyToMessageID  *string    `json:"reply_to_message_id,omitempty"`
 	MessageID         string     `json:"message_id,omitempty"`
 	ThroughMessageID  string     `json:"through_message_id,omitempty"`
+
+	// WebRTC call signaling (see docs/WEBRTC_CALL_CONTRACT.md).
+	CallID    string          `json:"call_id,omitempty"`
+	Media     string          `json:"media,omitempty"`
+	Reason    string          `json:"reason,omitempty"`
+	SDP       json.RawMessage `json:"sdp,omitempty"`
+	Candidate json.RawMessage `json:"candidate,omitempty"`
+	Audio     *bool           `json:"audio,omitempty"`
+	Video     *bool           `json:"video,omitempty"`
+	To        json.RawMessage `json:"to,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
 }
 
 type realtimeEvent struct {
@@ -69,10 +84,13 @@ func NewRealtimeController(chat interfaces.IChat, jwt interfaces.IJwtInterface, 
 	}
 
 	controller := &RealtimeController{
-		chat:    chat,
-		jwt:     jwt,
-		hub:     hub,
-		origins: origins,
+		chat:      chat,
+		jwt:       jwt,
+		hub:       hub,
+		calls:      services.NewCallRegistry(),
+		groupCalls: services.NewGroupCallRegistry(),
+		callGrace: defaultCallReconnectGrace,
+		origins:   origins,
 	}
 	controller.upgrader = websocket.Upgrader{
 		ReadBufferSize:  4096,
@@ -130,10 +148,12 @@ func (c *RealtimeController) Serve(ctx *gin.Context) {
 	defer func() {
 		c.hub.Unregister(client)
 		_ = conn.Close()
+		c.callSocketClosed(client)
 	}()
 	if !c.hub.Send(client, realtimeEvent{Type: "auth.ok", Data: gin.H{"user_id": claims.UserId}}) {
 		return
 	}
+	c.sendGroupCalls(client, claims.UserId)
 
 	go c.writePump(conn, client, token)
 	c.readPump(conn, client, claims.UserId)
@@ -181,6 +201,10 @@ func (c *RealtimeController) readPump(conn *websocket.Conn, client *services.Rea
 }
 
 func (c *RealtimeController) handleFrame(client *services.RealtimeClient, userID uint, frame realtimeFrame) error {
+	if isCallFrame(frame.Type) {
+		c.handleCallFrame(client, userID, frame)
+		return nil
+	}
 	switch frame.Type {
 	case "conversation.join", "conversation.history":
 		if !uuidPattern.MatchString(frame.ConversationID) {
@@ -375,6 +399,12 @@ func realtimeErrorMessage(err error) string {
 		return "payload_too_large"
 	case errors.Is(err, constant.ErrRateLimited):
 		return "rate_limited"
+	case errors.Is(err, constant.ErrCallInProgress):
+		return "call_in_progress"
+	case errors.Is(err, constant.ErrCallFull):
+		return "call_full"
+	case errors.Is(err, constant.ErrCallNotFound):
+		return "call_not_found"
 	default:
 		return constant.ErrInternalServer.Error()
 	}

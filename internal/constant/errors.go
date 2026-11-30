@@ -35,4 +35,7 @@ var (
 	ErrChatGroupEncrypted     = errors.New("group conversations do not accept encrypted messages yet")
 	ErrChatKeyVersionConflict = errors.New("group key version conflict; fetch the latest key version and retry")
 	ErrInvalidCredentials     = errors.New("invalid email or password")
+	ErrCallInProgress         = errors.New("the group already has an active call")
+	ErrCallFull               = errors.New("the group call is full")
+	ErrCallNotFound           = errors.New("the group call has ended or does not exist")
 )
