@@ -91,7 +91,7 @@ func main() {
 	realtimeHub := services.NewRealtimeHub()
 	// Controllers
 	authenticationController := controllers.NewAuthenticationController(authenticationService, jwtService, avatarService)
-	avatarController := controllers.NewAvatarController(avatarService)
+	avatarController := controllers.NewAvatarController(avatarService, realtimeHub)
 	chatController := controllers.NewChatController(chatService, realtimeHub)
 	contactController := controllers.NewContactController(contactService, realtimeHub)
 	realtimeController := controllers.NewRealtimeController(

@@ -14,4 +14,5 @@ func ProfileAvatarRoutes(router *gin.Engine, jwt interfaces.IJwtInterface, avata
 	authenticated.Use(middleware.Authentication(jwt))
 	authenticated.POST("/profile/avatar/upload-url", avatarController.PresignUpload)
 	authenticated.GET("/profile/avatar/download-url", avatarController.PresignDownload)
+	authenticated.POST("/users/avatars", avatarController.PresignPeerDownloads)
 }

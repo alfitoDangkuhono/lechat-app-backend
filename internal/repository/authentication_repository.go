@@ -134,3 +134,68 @@ func (r *AuthenticationRepository) findPublicKey(ctx context.Context, userId uin
 func (r *AuthenticationRepository) FindPublicKeyByUserID(ctx context.Context, userID uint) (dto.PublicKeyDto, error) {
 	return r.findPublicKey(ctx, userID)
 }
+
+// avatarVisibilitySQL is true when requester (first two ?) may see user u's
+// avatar: u is the requester, the pair has an accepted or pending contact row
+// (either direction), or both are active members of at least one conversation.
+const avatarVisibilitySQL = `(
+	u.id = ?
+	OR EXISTS (SELECT 1 FROM contacts c
+	           WHERE c.user_low  = LEAST(?::bigint, u.id)
+	             AND c.user_high = GREATEST(?::bigint, u.id)
+	             AND c.status IN ('accepted', 'pending'))
+	OR EXISTS (SELECT 1 FROM conversations_members m1
+	           JOIN conversations_members m2 ON m2.conversation_id = m1.conversation_id
+	           WHERE m1.user_id = ? AND m1.left_at IS NULL
+	             AND m2.user_id = u.id AND m2.left_at IS NULL)
+)`
+
+// FindVisibleAvatarKeys returns the stored avatar object key of every user in
+// userIDs that has an avatar and that requesterID may see. Users that do not
+// exist, have no avatar or are not visible are simply absent from the map.
+func (r *AuthenticationRepository) FindVisibleAvatarKeys(ctx context.Context, requesterID uint, userIDs []uint) (map[uint]string, error) {
+	result := make(map[uint]string, len(userIDs))
+	if len(userIDs) == 0 {
+		return result, nil
+	}
+
+	var rows []struct {
+		ID        uint
+		AvatarURL string
+	}
+	err := r.db.WithContext(ctx).Raw(`
+SELECT u.id, u.avatar_url
+FROM users u
+WHERE u.id IN ?
+  AND u.avatar_url IS NOT NULL AND u.avatar_url <> ''
+  AND `+avatarVisibilitySQL,
+		userIDs, requesterID, requesterID, requesterID, requesterID,
+	).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.ID] = row.AvatarURL
+	}
+	return result, nil
+}
+
+// FindAvatarAudience returns the other users allowed to see userID's avatar:
+// accepted or pending contacts and fellow active conversation members.
+func (r *AuthenticationRepository) FindAvatarAudience(ctx context.Context, userID uint) ([]uint, error) {
+	var ids []uint
+	err := r.db.WithContext(ctx).Raw(`
+SELECT CASE WHEN c.user_low = ? THEN c.user_high ELSE c.user_low END AS id
+FROM contacts c
+WHERE (c.user_low = ? OR c.user_high = ?)
+  AND c.status IN ('accepted', 'pending')
+UNION
+SELECT m2.user_id AS id
+FROM conversations_members m1
+JOIN conversations_members m2 ON m2.conversation_id = m1.conversation_id
+WHERE m1.user_id = ? AND m1.left_at IS NULL
+  AND m2.left_at IS NULL AND m2.user_id <> ?`,
+		userID, userID, userID, userID, userID,
+	).Scan(&ids).Error
+	return ids, err
+}
