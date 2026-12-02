@@ -36,7 +36,7 @@ func (c *ContactController) ListContacts(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusUnauthorized, constant.ErrInvalidToken)
 		return
 	}
-	contacts, err := c.contacts.ListContacts(claims.UserId)
+	contacts, err := c.contacts.ListContacts(ctx.Request.Context(), claims.UserId)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -56,7 +56,7 @@ func (c *ContactController) ListRequests(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusUnauthorized, constant.ErrInvalidToken)
 		return
 	}
-	requests, err := c.contacts.ListContactRequests(claims.UserId)
+	requests, err := c.contacts.ListContactRequests(ctx.Request.Context(), claims.UserId)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -75,7 +75,7 @@ func (c *ContactController) RequestContact(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusBadRequest, constant.ErrChatInvalidRequest)
 		return
 	}
-	targetID, status, err := c.contacts.RequestContactByPhone(claims.UserId, req.Phone)
+	targetID, status, err := c.contacts.RequestContactByPhone(ctx.Request.Context(), claims.UserId, req.Phone)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -88,7 +88,7 @@ func (c *ContactController) AcceptContact(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := c.contacts.AcceptContact(claims.UserId, targetID); err != nil {
+	if err := c.contacts.AcceptContact(ctx.Request.Context(), claims.UserId, targetID); err != nil {
 		writeChatServiceError(ctx, err)
 		return
 	}
@@ -100,7 +100,7 @@ func (c *ContactController) RejectContact(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := c.contacts.RejectContact(claims.UserId, targetID); err != nil {
+	if err := c.contacts.RejectContact(ctx.Request.Context(), claims.UserId, targetID); err != nil {
 		writeChatServiceError(ctx, err)
 		return
 	}
@@ -112,7 +112,7 @@ func (c *ContactController) RemoveContact(ctx *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := c.contacts.RemoveContact(claims.UserId, targetID); err != nil {
+	if err := c.contacts.RemoveContact(ctx.Request.Context(), claims.UserId, targetID); err != nil {
 		writeChatServiceError(ctx, err)
 		return
 	}
@@ -142,7 +142,7 @@ func (c *ContactController) FindContactPublicKeys(ctx *gin.Context) {
 		return
 	}
 
-	publicKeys, err := c.contacts.FindContactPublicKeys(uint(contactId))
+	publicKeys, err := c.contacts.FindContactPublicKeys(ctx.Request.Context(), uint(contactId))
 
 	if err != nil {
 		utils.ErrorResponse(ctx, http.StatusNotFound, constant.ErrNotFoundData, nil)

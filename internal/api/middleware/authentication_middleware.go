@@ -9,6 +9,7 @@ import (
 	"lechat-backend/internal/database/models"
 	"lechat-backend/internal/helpers"
 	"lechat-backend/internal/interfaces"
+	"lechat-backend/internal/observability"
 	"lechat-backend/utils"
 
 	"github.com/gin-gonic/gin"
@@ -29,6 +30,7 @@ func Authentication(jwt interfaces.IJwtInterface) gin.HandlerFunc {
 		}
 
 		ctx.Set(AuthenticatedClaimsKey, claims)
+		observability.SetGinUser(ctx, claims.UserId)
 		ctx.Next()
 	}
 }
@@ -46,6 +48,7 @@ func RefreshAuthentication(jwt interfaces.IJwtInterface) gin.HandlerFunc {
 		}
 
 		ctx.Set(AuthenticatedClaimsKey, claims)
+		observability.SetGinUser(ctx, claims.UserId)
 		ctx.Next()
 	}
 }
@@ -58,7 +61,7 @@ func validateBearerToken(ctx *gin.Context, jwt interfaces.IJwtInterface) (*model
 		return nil, "", false
 	}
 
-	claims, err := jwt.ValidateToken(parts[1])
+	claims, err := jwt.ValidateToken(ctx.Request.Context(), parts[1])
 	if err != nil {
 		if errors.Is(err, constant.ErrTokenRevocationDB) {
 			utils.ErrorResponse(ctx, http.StatusInternalServerError, constant.ErrInternalServer, nil)

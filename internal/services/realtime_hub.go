@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+
+	"lechat-backend/internal/observability"
 )
 
 type RealtimeHub struct {
@@ -114,9 +116,11 @@ func (h *RealtimeHub) Send(client *RealtimeClient, event interface{}) bool {
 	case <-client.done:
 		return false
 	case client.send <- payload:
+		observability.RecordRealtimeDelivery("send", 1, 0)
 		return true
 	default:
 		client.stop()
+		observability.RecordRealtimeDelivery("send", 0, 1)
 		return false
 	}
 }
@@ -126,6 +130,7 @@ func (h *RealtimeHub) Broadcast(conversationID string, allowedUserIDs []uint, ev
 	if err != nil {
 		return fmt.Errorf("marshal realtime event: %w", err)
 	}
+	delivered, dropped := 0, 0
 	allowed := make(map[uint]struct{}, len(allowedUserIDs))
 	for _, userID := range allowedUserIDs {
 		allowed[userID] = struct{}{}
@@ -139,10 +144,13 @@ func (h *RealtimeHub) Broadcast(conversationID string, allowedUserIDs []uint, ev
 		select {
 		case <-client.done:
 		case client.send <- payload:
+			delivered++
 		default:
 			client.stop()
+			dropped++
 		}
 	}
+	observability.RecordRealtimeDelivery("broadcast", delivered, dropped)
 	return nil
 }
 
@@ -151,6 +159,7 @@ func (h *RealtimeHub) BroadcastUsers(allowedUserIDs []uint, event interface{}) e
 	if err != nil {
 		return fmt.Errorf("marshal realtime event: %w", err)
 	}
+	delivered, dropped := 0, 0
 	allowed := make(map[uint]struct{}, len(allowedUserIDs))
 	for _, userID := range allowedUserIDs {
 		allowed[userID] = struct{}{}
@@ -164,10 +173,13 @@ func (h *RealtimeHub) BroadcastUsers(allowedUserIDs []uint, event interface{}) e
 		select {
 		case <-client.done:
 		case client.send <- payload:
+			delivered++
 		default:
 			client.stop()
+			dropped++
 		}
 	}
+	observability.RecordRealtimeDelivery("broadcast_users", delivered, dropped)
 	return nil
 }
 
@@ -178,6 +190,7 @@ func (h *RealtimeHub) SendUserExcept(userID uint, except *RealtimeClient, event 
 	if err != nil {
 		return fmt.Errorf("marshal realtime event: %w", err)
 	}
+	delivered, dropped := 0, 0
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for client := range h.clients {
@@ -187,11 +200,25 @@ func (h *RealtimeHub) SendUserExcept(userID uint, except *RealtimeClient, event 
 		select {
 		case <-client.done:
 		case client.send <- payload:
+			delivered++
 		default:
 			client.stop()
+			dropped++
 		}
 	}
+	observability.RecordRealtimeDelivery("send_user", delivered, dropped)
 	return nil
+}
+
+// Stats returns connection, distinct-user and room counts for telemetry.
+func (h *RealtimeHub) Stats() (connections, onlineUsers, rooms int) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	users := make(map[uint]struct{}, len(h.clients))
+	for client := range h.clients {
+		users[client.userID] = struct{}{}
+	}
+	return len(h.clients), len(users), len(h.rooms)
 }
 
 func (c *RealtimeClient) UserID() uint {

@@ -2,6 +2,7 @@ package controllers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
@@ -23,11 +24,11 @@ type groupKeyChatStub struct {
 	uploadErr error
 }
 
-func (s *groupKeyChatStub) UploadGroupKeys(uint, string, request.UploadGroupKeysRequest) error {
+func (s *groupKeyChatStub) UploadGroupKeys(context.Context, uint, string, request.UploadGroupKeysRequest) error {
 	return s.uploadErr
 }
 
-func (s *groupKeyChatStub) ActiveMemberIDs(string) ([]uint, error) {
+func (s *groupKeyChatStub) ActiveMemberIDs(context.Context, string) ([]uint, error) {
 	return []uint{7, 2}, nil
 }
 

@@ -35,7 +35,7 @@ func main() {
 	if err != nil {
 		helpers.IsPanic("failed to initialize S3 storage", err)
 	}
-	shutdownTelemetry, err := observability.Init(context.Background())
+	shutdownTelemetry, err := observability.Init(context.Background(), appLogger.Writer())
 	if err != nil {
 		helpers.IsPanic("failed to initialize OpenTelemetry", err)
 	}
@@ -47,13 +47,17 @@ func main() {
 		}
 	}()
 
-	requestMetrics, err := observability.GinMetrics()
+	httpTelemetry, err := observability.GinMiddleware(observability.HTTPConfig{
+		LogWriter:     appLogger.Writer(),
+		SlowThreshold: config.HTTP_SLOW_REQUEST_THRESHOLD,
+	})
 	if err != nil {
-		helpers.IsPanic("failed to initialize HTTP metrics", err)
+		helpers.IsPanic("failed to initialize HTTP telemetry", err)
 	}
 
 	router := gin.New()
-	router.Use(gin.Logger(), observability.GinTracing(), requestMetrics, gin.Recovery())
+	// httpTelemetry replaces gin.Logger: it writes the access log with trace ids.
+	router.Use(httpTelemetry, observability.GinRecovery(appLogger.Writer()))
 	router.SetTrustedProxies([]string{"100.91.195.119"})
 	router.Use(cors.New(cors.Config{
 		AllowOrigins:     config.CORS_CONFIG.AllowOrigins,

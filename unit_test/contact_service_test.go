@@ -1,6 +1,7 @@
 package controllers_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -50,40 +51,40 @@ type contactStub struct {
 
 var _ interfaces.IContacts = (*contactStub)(nil)
 
-func (s *contactStub) RequestContactByPhone(userId uint, phone string) (uint, string, error) {
+func (s *contactStub) RequestContactByPhone(ctx context.Context, userId uint, phone string) (uint, string, error) {
 	s.requestContactCalls++
 	s.requestUserId, s.requestPhon = userId, phone
 	return s.requestContactId, s.requestContactName, s.requestContactErr
 }
 
-func (s *contactStub) AcceptContact(userId, targetId uint) error {
+func (s *contactStub) AcceptContact(ctx context.Context, userId, targetId uint) error {
 	s.acceptCalls++
 	s.lastUserId, s.lastTargetId = userId, targetId
 	return s.acceptErr
 }
 
-func (s *contactStub) RejectContact(userId, targetId uint) error {
+func (s *contactStub) RejectContact(ctx context.Context, userId, targetId uint) error {
 	s.rejectCalls++
 	s.lastUserId, s.lastTargetId = userId, targetId
 	return s.rejectErr
 }
 
-func (s *contactStub) RemoveContact(userId, targetId uint) error {
+func (s *contactStub) RemoveContact(ctx context.Context, userId, targetId uint) error {
 	s.removeCalls++
 	s.lastUserId, s.lastTargetId = userId, targetId
 	return s.removeErr
 }
-func (s *contactStub) ListContacts(userId uint) ([]dto.ContactDto, error) {
+func (s *contactStub) ListContacts(ctx context.Context, userId uint) ([]dto.ContactDto, error) {
 	s.listRequestCalss++
 	s.lastUserId = userId
 	return s.contacts, s.contactsErr
 }
-func (s *contactStub) ListContactRequests(userId uint) ([]dto.ContactDto, error) {
+func (s *contactStub) ListContactRequests(ctx context.Context, userId uint) ([]dto.ContactDto, error) {
 	s.listRequestCalss++
 	s.lastUserId = userId
 	return s.contactRequest, s.contactReqErr
 }
-func (s *contactStub) FindContactPublicKeys(targetId uint) (*dto.PublicKeyDto, error) {
+func (s *contactStub) FindContactPublicKeys(ctx context.Context, targetId uint) (*dto.PublicKeyDto, error) {
 	s.findContactPublicKeysCalls++
 	s.targetUserId = targetId
 	return s.publicKeyDto, s.publicKeysErr
@@ -109,11 +110,11 @@ func getPublicKeyContacts(contact *contactStub, jwtService *jwtStub, userId, aut
 func TestContactServiceRejectsInvalidPhoneRequests(t *testing.T) {
 	service := services.NewContactService(nil)
 	for _, phone := range []string{"", "123456789"} {
-		if _, _, err := service.RequestContactByPhone(1, phone); err != constant.ErrChatInvalidRequest {
+		if _, _, err := service.RequestContactByPhone(context.Background(), 1, phone); err != constant.ErrChatInvalidRequest {
 			t.Errorf("RequestContactByPhone(%q) error = %v, want %v", phone, err, constant.ErrChatInvalidRequest)
 		}
 	}
-	if _, _, err := service.RequestContactByPhone(0, "1234567890"); err != constant.ErrChatInvalidRequest {
+	if _, _, err := service.RequestContactByPhone(context.Background(), 0, "1234567890"); err != constant.ErrChatInvalidRequest {
 		t.Errorf("RequestContactByPhone with zero user ID error = %v, want %v", err, constant.ErrChatInvalidRequest)
 	}
 }

@@ -1,6 +1,7 @@
 package controllers_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -30,7 +31,7 @@ type callChatStub struct {
 
 // Direct conversation: alice (7) + bob (8). Group: alice, bob, citra (10).
 // mallory (9) belongs to neither.
-func (callChatStub) CallParticipants(userID uint, conversationID string) (string, []dto.ConversationMemberDto, error) {
+func (callChatStub) CallParticipants(ctx context.Context, userID uint, conversationID string) (string, []dto.ConversationMemberDto, error) {
 	alice := dto.ConversationMemberDto{UserID: 7, Username: "alice", FirstName: "Alice", LastName: "A"}
 	bob := dto.ConversationMemberDto{UserID: 8, Username: "bob"}
 	if conversationID == callGroupID {
@@ -45,14 +46,14 @@ func (callChatStub) CallParticipants(userID uint, conversationID string) (string
 	return "direct", []dto.ConversationMemberDto{alice, bob}, nil
 }
 
-func (callChatStub) ActiveMemberIDs(conversationID string) ([]uint, error) {
+func (callChatStub) ActiveMemberIDs(ctx context.Context, conversationID string) ([]uint, error) {
 	if conversationID == callGroupID {
 		return []uint{7, 8, 10}, nil
 	}
 	return []uint{7, 8}, nil
 }
 
-func (callChatStub) ActiveGroupConversationIDs(userID uint) ([]string, error) {
+func (callChatStub) ActiveGroupConversationIDs(ctx context.Context, userID uint) ([]string, error) {
 	if userID == 9 {
 		return []string{}, nil
 	}
@@ -63,7 +64,7 @@ type callJWTStub struct {
 	interfaces.IJwtInterface
 }
 
-func (callJWTStub) ValidateToken(token string) (*models.JwtClaims, error) {
+func (callJWTStub) ValidateToken(ctx context.Context, token string) (*models.JwtClaims, error) {
 	userID := map[string]uint{"alice": 7, "bob": 8, "mallory": 9, "citra": 10}[token]
 	return &models.JwtClaims{
 		UserId:    userID,

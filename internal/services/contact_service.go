@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"math"
 	"strings"
 
@@ -18,41 +19,41 @@ func NewContactService(contactRepository *repository.ContactRepository) interfac
 	return &ContactService{contactRepository: contactRepository}
 }
 
-func (s *ContactService) RequestContactByPhone(userID uint, phone string) (uint, string, error) {
+func (s *ContactService) RequestContactByPhone(ctx context.Context, userID uint, phone string) (uint, string, error) {
 	phone = strings.TrimSpace(phone)
 	if userID == 0 || phone == "" || len(phone) < 10 {
 		return 0, "", constant.ErrChatInvalidRequest
 	}
-	return s.contactRepository.RequestContactByPhone(userID, phone)
+	return s.contactRepository.RequestContactByPhone(ctx, userID, phone)
 }
 
-func (s *ContactService) AcceptContact(userID, targetID uint) error {
+func (s *ContactService) AcceptContact(ctx context.Context, userID, targetID uint) error {
 	if !validContactPair(userID, targetID) {
 		return constant.ErrChatInvalidRequest
 	}
-	return s.contactRepository.AcceptContact(userID, targetID)
+	return s.contactRepository.AcceptContact(ctx, userID, targetID)
 }
 
-func (s *ContactService) RejectContact(userID, targetID uint) error {
+func (s *ContactService) RejectContact(ctx context.Context, userID, targetID uint) error {
 	if !validContactPair(userID, targetID) {
 		return constant.ErrChatInvalidRequest
 	}
-	return s.contactRepository.RejectContact(userID, targetID)
+	return s.contactRepository.RejectContact(ctx, userID, targetID)
 }
 
-func (s *ContactService) RemoveContact(userID, targetID uint) error {
+func (s *ContactService) RemoveContact(ctx context.Context, userID, targetID uint) error {
 	if !validContactPair(userID, targetID) {
 		return constant.ErrChatInvalidRequest
 	}
-	return s.contactRepository.RemoveContact(userID, targetID)
+	return s.contactRepository.RemoveContact(ctx, userID, targetID)
 }
 
-func (s *ContactService) ListContacts(userID uint) ([]dto.ContactDto, error) {
-	return s.contactRepository.ListContacts(userID)
+func (s *ContactService) ListContacts(ctx context.Context, userID uint) ([]dto.ContactDto, error) {
+	return s.contactRepository.ListContacts(ctx, userID)
 }
 
-func (s *ContactService) ListContactRequests(userID uint) ([]dto.ContactDto, error) {
-	return s.contactRepository.ListContactRequests(userID)
+func (s *ContactService) ListContactRequests(ctx context.Context, userID uint) ([]dto.ContactDto, error) {
+	return s.contactRepository.ListContactRequests(ctx, userID)
 }
 
 func validContactPair(userID, targetID uint) bool {
@@ -60,9 +61,9 @@ func validContactPair(userID, targetID uint) bool {
 		uint64(userID) <= math.MaxInt64 && uint64(targetID) <= math.MaxInt64
 }
 
-func (s *ContactService) FindContactPublicKeys(targetId uint) (*dto.PublicKeyDto, error) {
+func (s *ContactService) FindContactPublicKeys(ctx context.Context, targetId uint) (*dto.PublicKeyDto, error) {
 	if targetId == 0 {
 		return nil, constant.ErrChatInvalidRequest
 	}
-	return s.contactRepository.FindContactPublicKeys(targetId)
+	return s.contactRepository.FindContactPublicKeys(ctx, targetId)
 }

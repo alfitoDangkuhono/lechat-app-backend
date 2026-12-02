@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"regexp"
@@ -50,7 +51,7 @@ func (c *ChatController) CreateConversation(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusBadRequest, constant.ErrChatInvalidRequest)
 		return
 	}
-	conversation, err := c.chat.CreateConversation(claims.UserId, req)
+	conversation, err := c.chat.CreateConversation(ctx.Request.Context(), claims.UserId, req)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -68,7 +69,7 @@ func (c *ChatController) ListConversations(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusUnauthorized, constant.ErrInvalidToken)
 		return
 	}
-	conversations, err := c.chat.ListConversations(claims.UserId)
+	conversations, err := c.chat.ListConversations(ctx.Request.Context(), claims.UserId)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -88,7 +89,7 @@ func (c *ChatController) ListGroupMembers(ctx *gin.Context) {
 		return
 	}
 
-	members, err := c.chat.ListGroupMembers(claims.UserId, conversationID)
+	members, err := c.chat.ListGroupMembers(ctx.Request.Context(), claims.UserId, conversationID)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -123,7 +124,7 @@ func (c *ChatController) ListMessages(ctx *gin.Context) {
 		return
 	}
 
-	messages, err := c.chat.ListMessages(claims.UserId, conversationID, beforeID, limit)
+	messages, err := c.chat.ListMessages(ctx.Request.Context(), claims.UserId, conversationID, beforeID, limit)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -155,12 +156,12 @@ func (c *ChatController) SendMessage(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusBadRequest, constant.ErrChatInvalidRequest)
 		return
 	}
-	message, err := c.chat.SendMessage(claims.UserId, conversationID, req)
+	message, err := c.chat.SendMessage(ctx.Request.Context(), claims.UserId, conversationID, req)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
 	}
-	memberIDs, err := c.chat.ActiveMemberIDs(conversationID)
+	memberIDs, err := c.chat.ActiveMemberIDs(ctx.Request.Context(), conversationID)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -193,7 +194,7 @@ func (c *ChatController) MarkRead(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusBadRequest, constant.ErrChatInvalidRequest)
 		return
 	}
-	result, err := c.chat.MarkRead(claims.UserId, conversationID, req)
+	result, err := c.chat.MarkRead(ctx.Request.Context(), claims.UserId, conversationID, req)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -228,7 +229,7 @@ func (c *ChatController) MarkDelivered(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusBadRequest, constant.ErrChatInvalidRequest)
 		return
 	}
-	result, err := c.chat.MarkDelivered(claims.UserId, conversationID, req)
+	result, err := c.chat.MarkDelivered(ctx.Request.Context(), claims.UserId, conversationID, req)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -253,7 +254,7 @@ func (c *ChatController) AckMessages(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusBadRequest, constant.ErrChatInvalidRequest)
 		return
 	}
-	if err := c.chat.AckMessages(claims.UserId, conversationID, req); err != nil {
+	if err := c.chat.AckMessages(ctx.Request.Context(), claims.UserId, conversationID, req); err != nil {
 		writeChatServiceError(ctx, err)
 		return
 	}
@@ -277,7 +278,7 @@ func (c *ChatController) EditMessage(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusBadRequest, constant.ErrChatInvalidRequest)
 		return
 	}
-	message, err := c.chat.EditMessage(claims.UserId, messageID, req)
+	message, err := c.chat.EditMessage(ctx.Request.Context(), claims.UserId, messageID, req)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -297,7 +298,7 @@ func (c *ChatController) DeleteMessage(ctx *gin.Context) {
 		return
 	}
 
-	message, err := c.chat.DeleteMessage(claims.UserId, messageID)
+	message, err := c.chat.DeleteMessage(ctx.Request.Context(), claims.UserId, messageID)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -321,7 +322,7 @@ func (c *ChatController) InviteGroupMember(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusBadRequest, constant.ErrChatInvalidRequest)
 		return
 	}
-	result, err := c.chat.InviteGroupMember(claims.UserId, conversationID, req)
+	result, err := c.chat.InviteGroupMember(ctx.Request.Context(), claims.UserId, conversationID, req)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -335,7 +336,7 @@ func (c *ChatController) ListGroupInvitations(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusUnauthorized, constant.ErrInvalidToken)
 		return
 	}
-	result, err := c.chat.ListGroupInvitations(claims.UserId)
+	result, err := c.chat.ListGroupInvitations(ctx.Request.Context(), claims.UserId)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -356,7 +357,7 @@ func (c *ChatController) RespondToGroupInvitation(ctx *gin.Context) {
 	}
 
 	accept := ctx.Request.Method == http.MethodPost
-	result, err := c.chat.RespondToGroupInvitation(claims.UserId, invitationID, accept)
+	result, err := c.chat.RespondToGroupInvitation(ctx.Request.Context(), claims.UserId, invitationID, accept)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -376,12 +377,12 @@ func (c *ChatController) RemoveMember(ctx *gin.Context) {
 		writeChatError(ctx, http.StatusBadRequest, constant.ErrChatInvalidRequest)
 		return
 	}
-	result, err := c.chat.RemoveMember(claims.UserId, conversationID, uint(memberID))
+	result, err := c.chat.RemoveMember(ctx.Request.Context(), claims.UserId, conversationID, uint(memberID))
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
 	}
-	c.broadcastMemberRemoved(conversationID, result.UserID, claims.UserId, result.Status)
+	c.broadcastMemberRemoved(ctx.Request.Context(), conversationID, result.UserID, claims.UserId, result.Status)
 	if c.onMemberRemoved != nil {
 		c.onMemberRemoved(conversationID, result.UserID)
 	}
@@ -392,12 +393,12 @@ func (c *ChatController) RemoveMember(ctx *gin.Context) {
 // user. It goes through BroadcastUsers (not the room) so the removed user gets
 // it even when not joined, and so the owner can rotate the group key when a
 // member left on their own (removed_by == user_id).
-func (c *ChatController) broadcastMemberRemoved(conversationID string, userID, removedBy uint, status string) {
+func (c *ChatController) broadcastMemberRemoved(ctx context.Context, conversationID string, userID, removedBy uint, status string) {
 	if c.hub == nil {
 		return
 	}
 	recipients := []uint{userID}
-	if remaining, err := c.chat.ActiveMemberIDs(conversationID); err == nil {
+	if remaining, err := c.chat.ActiveMemberIDs(ctx, conversationID); err == nil {
 		recipients = append(recipients, remaining...)
 	}
 	_ = c.hub.BroadcastUsers(recipients, realtimeEvent{
@@ -430,7 +431,7 @@ func (c *ChatController) UploadGroupKeys(ctx *gin.Context) {
 		return
 	}
 
-	if err := c.chat.UploadGroupKeys(claims.UserId, conversationID, req); err != nil {
+	if err := c.chat.UploadGroupKeys(ctx.Request.Context(), claims.UserId, conversationID, req); err != nil {
 		writeChatServiceError(ctx, err)
 		return
 	}
@@ -438,7 +439,7 @@ func (c *ChatController) UploadGroupKeys(ctx *gin.Context) {
 	// Best-effort realtime notification so members fetch the new wrapped key
 	// via GET /keys/me. Payload carries only metadata (key_version, sender) —
 	// never key material (zero-knowledge).
-	if memberIDs, err := c.chat.ActiveMemberIDs(conversationID); err == nil {
+	if memberIDs, err := c.chat.ActiveMemberIDs(ctx.Request.Context(), conversationID); err == nil {
 		_ = c.hub.BroadcastUsers(memberIDs, realtimeEvent{
 			Type:           "group_key.created",
 			ConversationID: conversationID,
@@ -474,7 +475,7 @@ func (c *ChatController) GetMyGroupKey(ctx *gin.Context) {
 		keyVersion = &v
 	}
 
-	result, err := c.chat.GetMyGroupKey(claims.UserId, conversationID, keyVersion)
+	result, err := c.chat.GetMyGroupKey(ctx.Request.Context(), claims.UserId, conversationID, keyVersion)
 	if err != nil {
 		writeChatServiceError(ctx, err)
 		return
@@ -492,6 +493,9 @@ func authenticatedClaims(ctx *gin.Context) (*models.JwtClaims, bool) {
 }
 
 func writeChatServiceError(ctx *gin.Context, err error) {
+	// Keep the underlying cause on the request span and access log; clients
+	// only ever see the mapped message.
+	_ = ctx.Error(err)
 	switch {
 	case errors.Is(err, constant.ErrChatInvalidRequest):
 		writeChatError(ctx, http.StatusBadRequest, err)

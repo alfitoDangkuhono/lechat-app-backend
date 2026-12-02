@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -98,9 +99,9 @@ func callDirection(frameType string) (callerOnly, calleeOnly bool) {
 	return false, false
 }
 
-func (c *RealtimeController) handleCallFrame(client *services.RealtimeClient, userID uint, frame realtimeFrame) {
+func (c *RealtimeController) handleCallFrame(ctx context.Context, client *services.RealtimeClient, userID uint, frame realtimeFrame) {
 	fields := frame.callFields()
-	if err := c.relayCallFrame(client, userID, frame.Type, fields); err != nil {
+	if err := c.relayCallFrame(ctx, client, userID, frame.Type, fields); err != nil {
 		event := callErrorEvent{
 			Type:           "error",
 			Error:          realtimeErrorMessage(err),
@@ -116,32 +117,32 @@ func (c *RealtimeController) handleCallFrame(client *services.RealtimeClient, us
 	}
 }
 
-func (c *RealtimeController) relayCallFrame(client *services.RealtimeClient, userID uint, frameType string, fields callFrameFields) error {
+func (c *RealtimeController) relayCallFrame(ctx context.Context, client *services.RealtimeClient, userID uint, frameType string, fields callFrameFields) error {
 	if !uuidPattern.MatchString(fields.CallID) || !uuidPattern.MatchString(fields.ConversationID) {
 		return constant.ErrChatInvalidRequest
 	}
 	if _, known := c.groupCalls.Lookup(fields.CallID); known {
-		return c.relayGroupCallFrame(client, userID, frameType, fields, nil)
+		return c.relayGroupCallFrame(ctx, client, userID, frameType, fields, nil)
 	}
 	session, known := c.calls.Lookup(fields.CallID)
 	if known && frameType != "call.invite" {
-		return c.relayDirectCallFrame(client, userID, frameType, fields, &session, nil)
+		return c.relayDirectCallFrame(ctx, client, userID, frameType, fields, &session, nil)
 	}
 	// Unknown call (or a new invite): authorize against the database and
 	// pick 1:1 or group handling from the conversation type.
-	conversationType, members, err := c.chat.CallParticipants(userID, fields.ConversationID)
+	conversationType, members, err := c.chat.CallParticipants(ctx, userID, fields.ConversationID)
 	if err != nil {
 		return err
 	}
 	if conversationType == "group" {
-		return c.relayGroupCallFrame(client, userID, frameType, fields, members)
+		return c.relayGroupCallFrame(ctx, client, userID, frameType, fields, members)
 	}
-	return c.relayDirectCallFrame(client, userID, frameType, fields, nil, members)
+	return c.relayDirectCallFrame(ctx, client, userID, frameType, fields, nil, members)
 }
 
 // relayDirectCallFrame handles a 1:1 call. Exactly one of session (a call the
 // server knows) or members (the direct conversation's members) is set.
-func (c *RealtimeController) relayDirectCallFrame(client *services.RealtimeClient, userID uint, frameType string, fields callFrameFields, session *services.CallSession, members []dto.ConversationMemberDto) error {
+func (c *RealtimeController) relayDirectCallFrame(ctx context.Context, client *services.RealtimeClient, userID uint, frameType string, fields callFrameFields, session *services.CallSession, members []dto.ConversationMemberDto) error {
 	if frameType == "call.join" || frameType == "call.leave" {
 		return constant.ErrChatInvalidRequest
 	}

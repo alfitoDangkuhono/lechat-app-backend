@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"errors"
 	"lechat-backend/internal/constant"
 	"lechat-backend/internal/database/dto"
@@ -18,8 +19,8 @@ func NewAuthenticationRepository(db *gorm.DB) *AuthenticationRepository {
 	return &AuthenticationRepository{db: db}
 }
 
-func (repo *AuthenticationRepository) CreateUser(user models.Users) (models.Users, error) {
-	err := repo.db.Create(&user).Error
+func (repo *AuthenticationRepository) CreateUser(ctx context.Context, user models.Users) (models.Users, error) {
+	err := repo.db.WithContext(ctx).Create(&user).Error
 
 	if err != nil {
 		return user, err
@@ -27,10 +28,10 @@ func (repo *AuthenticationRepository) CreateUser(user models.Users) (models.User
 	return user, err
 }
 
-func (r *AuthenticationRepository) FindEmailLogin(email string) (dto.LoginDto, error) {
+func (r *AuthenticationRepository) FindEmailLogin(ctx context.Context, email string) (dto.LoginDto, error) {
 	var login dto.LoginDto
 
-	err := r.db.Table("users").
+	err := r.db.WithContext(ctx).Table("users").
 		Select("id", "username", "email", "password").
 		Where("email = ?", email).
 		Take(&login).Error // Take (not Scan) so a missing email yields gorm.ErrRecordNotFound
@@ -38,17 +39,17 @@ func (r *AuthenticationRepository) FindEmailLogin(email string) (dto.LoginDto, e
 	return login, err
 }
 
-func (r *AuthenticationRepository) FindProfile(userID uint) (dto.ProfileDto, error) {
+func (r *AuthenticationRepository) FindProfile(ctx context.Context, userID uint) (dto.ProfileDto, error) {
 	var profile dto.ProfileDto
-	err := r.db.Model(&models.Users{}).
+	err := r.db.WithContext(ctx).Model(&models.Users{}).
 		Select("id", "username", "email", "first_name", "last_name", "phone", "created_at", "updated_at", "about", "avatar_url", "public_key").
 		Where("id = ?", userID).
 		Take(&profile).Error
 	return profile, err
 }
 
-func (r *AuthenticationRepository) UpdateAvatarURL(userID uint, avatarURL string) error {
-	result := r.db.Model(&models.Users{}).
+func (r *AuthenticationRepository) UpdateAvatarURL(ctx context.Context, userID uint, avatarURL string) error {
+	result := r.db.WithContext(ctx).Model(&models.Users{}).
 		Where("id = ?", userID).
 		Update("avatar_url", avatarURL)
 	if result.Error != nil {
@@ -60,9 +61,9 @@ func (r *AuthenticationRepository) UpdateAvatarURL(userID uint, avatarURL string
 	return nil
 }
 
-func (r *AuthenticationRepository) UpdateProfile(UserId uint, req request.ProfileRequest) (dto.ProfileDto, error) {
+func (r *AuthenticationRepository) UpdateProfile(ctx context.Context, UserId uint, req request.ProfileRequest) (dto.ProfileDto, error) {
 	var profile dto.ProfileDto
-	err := r.db.Model(&models.Users{}).
+	err := r.db.WithContext(ctx).Model(&models.Users{}).
 		Where("id = ?", UserId).
 		Updates(models.Users{
 			FirstName: req.FirstName,
@@ -75,7 +76,7 @@ func (r *AuthenticationRepository) UpdateProfile(UserId uint, req request.Profil
 		return profile, err
 	}
 
-	err = r.db.Model(&models.Users{}).
+	err = r.db.WithContext(ctx).Model(&models.Users{}).
 		Select("id", "username", "email", "first_name", "last_name", "phone", "created_at", "updated_at", "about", "avatar_url", "public_key").
 		Where("id = ?", UserId).
 		Take(&profile).Error
@@ -83,9 +84,9 @@ func (r *AuthenticationRepository) UpdateProfile(UserId uint, req request.Profil
 	return profile, err
 }
 
-func (r *AuthenticationRepository) UpdatePublicKeys(userId uint, req request.UpdatePublicKeysRequest) (dto.PublicKeyDto, error) {
+func (r *AuthenticationRepository) UpdatePublicKeys(ctx context.Context, userId uint, req request.UpdatePublicKeysRequest) (dto.PublicKeyDto, error) {
 	var current dto.PublicKeyDto
-	err := r.db.Model(&models.Users{}).
+	err := r.db.WithContext(ctx).Model(&models.Users{}).
 		Select("public_key", "COALESCE(public_key_updated_at, updated_at) AS updated_at").
 		Where("id = ?", userId).
 		Take(&current).Error
@@ -102,7 +103,7 @@ func (r *AuthenticationRepository) UpdatePublicKeys(userId uint, req request.Upd
 		return current, nil
 	}
 
-	result := r.db.Model(&models.Users{}).
+	result := r.db.WithContext(ctx).Model(&models.Users{}).
 		Where("id = ?", userId).
 		Updates(map[string]interface{}{
 			"public_key":            req.PublicKey,
@@ -115,12 +116,12 @@ func (r *AuthenticationRepository) UpdatePublicKeys(userId uint, req request.Upd
 		return dto.PublicKeyDto{}, constant.ErrNotRecordUpdate
 	}
 
-	return r.findPublicKey(userId)
+	return r.findPublicKey(ctx, userId)
 }
 
-func (r *AuthenticationRepository) findPublicKey(userId uint) (dto.PublicKeyDto, error) {
+func (r *AuthenticationRepository) findPublicKey(ctx context.Context, userId uint) (dto.PublicKeyDto, error) {
 	var publicKeyDto dto.PublicKeyDto
-	err := r.db.Model(&models.Users{}).
+	err := r.db.WithContext(ctx).Model(&models.Users{}).
 		Select("public_key", "COALESCE(public_key_updated_at, updated_at) AS updated_at").
 		Where("id = ? AND public_key IS NOT NULL", userId).
 		Take(&publicKeyDto).Error
@@ -130,6 +131,6 @@ func (r *AuthenticationRepository) findPublicKey(userId uint) (dto.PublicKeyDto,
 	return publicKeyDto, err
 }
 
-func (r *AuthenticationRepository) FindPublicKeyByUserID(userID uint) (dto.PublicKeyDto, error) {
-	return r.findPublicKey(userID)
+func (r *AuthenticationRepository) FindPublicKeyByUserID(ctx context.Context, userID uint) (dto.PublicKeyDto, error) {
+	return r.findPublicKey(ctx, userID)
 }

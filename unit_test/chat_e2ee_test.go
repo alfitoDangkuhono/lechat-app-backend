@@ -1,6 +1,7 @@
 package controllers_test
 
 import (
+	"context"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -88,7 +89,7 @@ func TestValidateDirectEncryptedMessageRejectsPlaintextBody(t *testing.T) {
 
 func TestUpdatePublicKeysRejectsInvalidKeyBeforeTouchingRepository(t *testing.T) {
 	service := &services.AuthenticationService{}
-	if _, err := service.UpdatePublicKeys(1, request.UpdatePublicKeysRequest{PublicKey: "not-standard-base64!!"}); err != constant.ErrInvalidPublicKey {
+	if _, err := service.UpdatePublicKeys(context.Background(), 1, request.UpdatePublicKeysRequest{PublicKey: "not-standard-base64!!"}); err != constant.ErrInvalidPublicKey {
 		t.Fatalf("invalid public key must be rejected before repository access, got %v", err)
 	}
 }
@@ -157,7 +158,7 @@ func TestUploadGroupKeysValidation(t *testing.T) {
 	validIV := base64.StdEncoding.EncodeToString(make([]byte, 12))
 
 	t.Run("rejects invalid conversation ID", func(t *testing.T) {
-		err := service.UploadGroupKeys(1, "invalid-uuid", request.UploadGroupKeysRequest{
+		err := service.UploadGroupKeys(context.Background(), 1, "invalid-uuid", request.UploadGroupKeysRequest{
 			KeyVersion: 1,
 			Keys: []request.UploadGroupKeyItem{
 				{UserID: 2, EncryptedKey: validEncKey, IV: validIV},
@@ -169,7 +170,7 @@ func TestUploadGroupKeysValidation(t *testing.T) {
 	})
 
 	t.Run("rejects key_version < 1", func(t *testing.T) {
-		err := service.UploadGroupKeys(1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
+		err := service.UploadGroupKeys(context.Background(), 1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
 			KeyVersion: 0,
 			Keys: []request.UploadGroupKeyItem{
 				{UserID: 2, EncryptedKey: validEncKey, IV: validIV},
@@ -181,7 +182,7 @@ func TestUploadGroupKeysValidation(t *testing.T) {
 	})
 
 	t.Run("rejects empty keys", func(t *testing.T) {
-		err := service.UploadGroupKeys(1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
+		err := service.UploadGroupKeys(context.Background(), 1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
 			KeyVersion: 1,
 			Keys:       nil,
 		})
@@ -191,7 +192,7 @@ func TestUploadGroupKeysValidation(t *testing.T) {
 	})
 
 	t.Run("rejects duplicate user_id in batch", func(t *testing.T) {
-		err := service.UploadGroupKeys(1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
+		err := service.UploadGroupKeys(context.Background(), 1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
 			KeyVersion: 1,
 			Keys: []request.UploadGroupKeyItem{
 				{UserID: 2, EncryptedKey: validEncKey, IV: validIV},
@@ -205,7 +206,7 @@ func TestUploadGroupKeysValidation(t *testing.T) {
 
 	t.Run("rejects invalid encrypted_key length", func(t *testing.T) {
 		badEncKey := base64.StdEncoding.EncodeToString(make([]byte, 47))
-		err := service.UploadGroupKeys(1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
+		err := service.UploadGroupKeys(context.Background(), 1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
 			KeyVersion: 1,
 			Keys: []request.UploadGroupKeyItem{
 				{UserID: 2, EncryptedKey: badEncKey, IV: validIV},
@@ -218,7 +219,7 @@ func TestUploadGroupKeysValidation(t *testing.T) {
 
 	t.Run("rejects invalid IV length", func(t *testing.T) {
 		badIV := base64.StdEncoding.EncodeToString(make([]byte, 16))
-		err := service.UploadGroupKeys(1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
+		err := service.UploadGroupKeys(context.Background(), 1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
 			KeyVersion: 1,
 			Keys: []request.UploadGroupKeyItem{
 				{UserID: 2, EncryptedKey: validEncKey, IV: badIV},
@@ -233,10 +234,10 @@ func TestUploadGroupKeysValidation(t *testing.T) {
 func TestGetMyGroupKeyValidation(t *testing.T) {
 	service := services.NewChatService(nil).(*services.ChatService)
 	badVersion := 0
-	if _, err := service.GetMyGroupKey(1, "123e4567-e89b-12d3-a456-426614174000", &badVersion); err != constant.ErrChatInvalidRequest {
+	if _, err := service.GetMyGroupKey(context.Background(), 1, "123e4567-e89b-12d3-a456-426614174000", &badVersion); err != constant.ErrChatInvalidRequest {
 		t.Fatalf("key_version < 1 must return ErrChatInvalidRequest, got %v", err)
 	}
-	if _, err := service.GetMyGroupKey(1, "invalid-uuid", nil); err != constant.ErrChatInvalidRequest {
+	if _, err := service.GetMyGroupKey(context.Background(), 1, "invalid-uuid", nil); err != constant.ErrChatInvalidRequest {
 		t.Fatalf("invalid UUID must return ErrChatInvalidRequest, got %v", err)
 	}
 }
@@ -258,7 +259,7 @@ func TestUploadGroupKeysRejectsOversizedBatch(t *testing.T) {
 	for i := range oversized {
 		oversized[i] = request.UploadGroupKeyItem{UserID: uint(i + 1), EncryptedKey: validEncKey, IV: validIV}
 	}
-	err := service.UploadGroupKeys(1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
+	err := service.UploadGroupKeys(context.Background(), 1, "123e4567-e89b-12d3-a456-426614174000", request.UploadGroupKeysRequest{
 		KeyVersion: 1,
 		Keys:       oversized,
 	})
@@ -280,7 +281,7 @@ func TestUploadGroupKeysRateLimitedAfterBurst(t *testing.T) {
 	// token and then fails item-level validation (bad base64) AFTER the limiter
 	// check; calls beyond the burst must short-circuit with ErrRateLimited.
 	for i := 0; i < 12; i++ {
-		lastErr = service.UploadGroupKeys(1, "123e4567-e89b-12d3-a456-426614174000", req)
+		lastErr = service.UploadGroupKeys(context.Background(), 1, "123e4567-e89b-12d3-a456-426614174000", req)
 	}
 	if lastErr != constant.ErrRateLimited {
 		t.Fatalf("upload key burst over the limit must return ErrRateLimited, got %v", lastErr)

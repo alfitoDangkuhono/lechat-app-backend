@@ -44,7 +44,11 @@ func Connect(cfg *config.Config, logWriter io.Writer) {
 		log.Println("failed to connect database (postgres): ", err)
 	}
 
-	if err := observability.InstrumentGORM(DB, logWriter, cfg.DB_SLOW_QUERY_THRESHOLD); err != nil {
+	if err := observability.InstrumentGORM(DB, observability.GORMConfig{
+		LogWriter:     logWriter,
+		SlowThreshold: cfg.DB_SLOW_QUERY_THRESHOLD,
+		DatabaseName:  cfg.DB_NAME,
+	}); err != nil {
 		helpers.IsPanic("failed to instrument database", err)
 	}
 
