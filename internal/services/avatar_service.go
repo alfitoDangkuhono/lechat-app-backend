@@ -21,11 +21,17 @@ const avatarURLExpiry = 15 * time.Minute
 var (
 	ErrUnsupportedAvatarContentType = errors.New("avatar content type must be image/jpeg, image/png, or image/webp")
 	ErrAvatarNotFound               = errors.New("profile avatar not found")
+	ErrInvalidPeerAvatarIDs         = errors.New("user_ids must contain 1 to 100 positive ids")
 )
+
+// MaxPeerAvatarIDs caps how many users one POST /users/avatars may ask for.
+const MaxPeerAvatarIDs = 100
 
 type avatarRepository interface {
 	FindProfile(ctx context.Context, userID uint) (dto.ProfileDto, error)
 	UpdateAvatarURL(ctx context.Context, userID uint, avatarURL string) error
+	FindVisibleAvatarKeys(ctx context.Context, requesterID uint, userIDs []uint) (map[uint]string, error)
+	FindAvatarAudience(ctx context.Context, userID uint) ([]uint, error)
 }
 
 type avatarStorage interface {
@@ -99,6 +105,57 @@ func (s *AvatarService) CreateDownloadURL(ctx context.Context, userID uint) (dto
 		DownloadURL: presigned.URL,
 		ExpiresIn:   int(avatarURLExpiry.Seconds()),
 	}, nil
+}
+
+func (s *AvatarService) CreatePeerDownloadURLs(ctx context.Context, requesterID uint, userIDs []uint) (dto.PeerAvatarURLsDto, error) {
+	if requesterID == 0 {
+		return dto.PeerAvatarURLsDto{}, errors.New("invalid user ID")
+	}
+	if len(userIDs) == 0 || len(userIDs) > MaxPeerAvatarIDs {
+		return dto.PeerAvatarURLsDto{}, ErrInvalidPeerAvatarIDs
+	}
+
+	// Deduplicate while keeping the caller's order.
+	ids := make([]uint, 0, len(userIDs))
+	seen := make(map[uint]struct{}, len(userIDs))
+	for _, id := range userIDs {
+		if id == 0 {
+			return dto.PeerAvatarURLsDto{}, ErrInvalidPeerAvatarIDs
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+
+	keys, err := s.repository.FindVisibleAvatarKeys(ctx, requesterID, ids)
+	if err != nil {
+		return dto.PeerAvatarURLsDto{}, fmt.Errorf("find visible avatars: %w", err)
+	}
+
+	items := make([]dto.PeerAvatarURLDto, 0, len(ids))
+	for _, id := range ids {
+		item := dto.PeerAvatarURLDto{UserID: id}
+		if key, ok := keys[id]; ok && key != "" {
+			// A failed presign degrades to null for that user only, so one
+			// bad entry never fails the whole screen.
+			if presigned, err := s.storage.PresignDownload(ctx, key, avatarURLExpiry); err == nil && presigned != nil && presigned.URL != "" {
+				url := presigned.URL
+				item.AvatarURL = &url
+			}
+		}
+		items = append(items, item)
+	}
+
+	return dto.PeerAvatarURLsDto{
+		ExpiresIn: int(avatarURLExpiry.Seconds()),
+		Items:     items,
+	}, nil
+}
+
+func (s *AvatarService) AvatarAudience(ctx context.Context, userID uint) ([]uint, error) {
+	return s.repository.FindAvatarAudience(ctx, userID)
 }
 
 var avatarExtensions = map[string]string{

@@ -12,3 +12,15 @@ type AvatarDownloadURLDto struct {
 	DownloadURL string `json:"download_url"`
 	ExpiresIn   int    `json:"expires_in"`
 }
+
+// PeerAvatarURLDto is one entry of POST /users/avatars. AvatarURL is null when
+// the user has no avatar, does not exist, or is not visible to the requester.
+type PeerAvatarURLDto struct {
+	UserID    uint    `json:"user_id"`
+	AvatarURL *string `json:"avatar_url"`
+}
+
+type PeerAvatarURLsDto struct {
+	ExpiresIn int                `json:"expires_in"`
+	Items     []PeerAvatarURLDto `json:"items"`
+}

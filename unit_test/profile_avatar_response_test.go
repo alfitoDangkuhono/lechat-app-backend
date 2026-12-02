@@ -21,6 +21,14 @@ func (s *profileAvatarServiceStub) CreateUploadURL(context.Context, uint, string
 	return dto.AvatarUploadURLDto{}, nil
 }
 
+func (s *profileAvatarServiceStub) CreatePeerDownloadURLs(context.Context, uint, []uint) (dto.PeerAvatarURLsDto, error) {
+	return dto.PeerAvatarURLsDto{}, nil
+}
+
+func (s *profileAvatarServiceStub) AvatarAudience(context.Context, uint) ([]uint, error) {
+	return nil, nil
+}
+
 func (s *profileAvatarServiceStub) CreateDownloadURL(_ context.Context, userID uint) (dto.AvatarDownloadURLDto, error) {
 	s.userID = userID
 	return dto.AvatarDownloadURLDto{

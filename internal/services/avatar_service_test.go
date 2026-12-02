@@ -14,6 +14,10 @@ import (
 )
 
 type avatarRepositoryStub struct {
+	visibleKeys map[uint]string
+	visibleErr  error
+	visibleReq  uint
+	visibleIDs  []uint
 	profile     dto.ProfileDto
 	findErr     error
 	updateErr   error
@@ -29,6 +33,16 @@ func (s *avatarRepositoryStub) UpdateAvatarURL(ctx context.Context, userID uint,
 	s.updatedID = userID
 	s.updatedPath = avatarURL
 	return s.updateErr
+}
+
+func (s *avatarRepositoryStub) FindVisibleAvatarKeys(_ context.Context, requesterID uint, userIDs []uint) (map[uint]string, error) {
+	s.visibleReq = requesterID
+	s.visibleIDs = append([]uint(nil), userIDs...)
+	return s.visibleKeys, s.visibleErr
+}
+
+func (s *avatarRepositoryStub) FindAvatarAudience(context.Context, uint) ([]uint, error) {
+	return nil, nil
 }
 
 type avatarStorageStub struct {
