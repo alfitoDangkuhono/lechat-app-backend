@@ -24,8 +24,8 @@ var (
 )
 
 type avatarRepository interface {
-	FindProfile(userID uint) (dto.ProfileDto, error)
-	UpdateAvatarURL(userID uint, avatarURL string) error
+	FindProfile(ctx context.Context, userID uint) (dto.ProfileDto, error)
+	UpdateAvatarURL(ctx context.Context, userID uint, avatarURL string) error
 }
 
 type avatarStorage interface {
@@ -66,7 +66,7 @@ func (s *AvatarService) CreateUploadURL(ctx context.Context, userID uint, conten
 	if presigned == nil || presigned.URL == "" || presigned.Method == "" {
 		return dto.AvatarUploadURLDto{}, errors.New("S3 returned an incomplete upload request")
 	}
-	if err := s.repository.UpdateAvatarURL(userID, key); err != nil {
+	if err := s.repository.UpdateAvatarURL(ctx, userID, key); err != nil {
 		return dto.AvatarUploadURLDto{}, fmt.Errorf("save profile avatar path: %w", err)
 	}
 
@@ -80,7 +80,7 @@ func (s *AvatarService) CreateUploadURL(ctx context.Context, userID uint, conten
 }
 
 func (s *AvatarService) CreateDownloadURL(ctx context.Context, userID uint) (dto.AvatarDownloadURLDto, error) {
-	profile, err := s.repository.FindProfile(userID)
+	profile, err := s.repository.FindProfile(ctx, userID)
 	if err != nil {
 		return dto.AvatarDownloadURLDto{}, err
 	}

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -64,7 +65,7 @@ func (s *jwtService) GenerateToken(idUser uint, userName string, email string, i
 	return token.SignedString([]byte(s.secret))
 }
 
-func (s *jwtService) ValidateToken(tokenString string) (*models.JwtClaims, error) {
+func (s *jwtService) ValidateToken(ctx context.Context, tokenString string) (*models.JwtClaims, error) {
 
 	token, err := jwt.ParseWithClaims(tokenString, &models.JwtClaims{}, func(t *jwt.Token) (interface{}, error) {
 		return []byte(s.secret), nil
@@ -85,7 +86,7 @@ func (s *jwtService) ValidateToken(tokenString string) (*models.JwtClaims, error
 	if tokenID == "" {
 		tokenID = helpers.TokenRevocationID(tokenString)
 	}
-	revoked, err := s.revocationStore.IsRevoked(tokenID)
+	revoked, err := s.revocationStore.IsRevoked(ctx, tokenID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", constant.ErrTokenRevocationDB, err)
 	}
@@ -95,9 +96,9 @@ func (s *jwtService) ValidateToken(tokenString string) (*models.JwtClaims, error
 	return claims, nil
 }
 
-func (s *jwtService) RevokeToken(tokenID string, expiresAt time.Time) error {
+func (s *jwtService) RevokeToken(ctx context.Context, tokenID string, expiresAt time.Time) error {
 	if tokenID == "" || expiresAt.IsZero() {
 		return errors.New("token ID and expiration are required for revocation")
 	}
-	return s.revocationStore.Revoke(tokenID, expiresAt)
+	return s.revocationStore.Revoke(ctx, tokenID, expiresAt)
 }

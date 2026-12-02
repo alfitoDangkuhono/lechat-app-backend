@@ -16,10 +16,13 @@ type Config struct {
 	DB_NAME                 string
 	SSL_MODE                string
 	DB_SLOW_QUERY_THRESHOLD time.Duration
-	APP_CONFIG              AppConfig
-	CORS_CONFIG             CORSConfig
-	SECURITY_CONFIG         ConfigSecurity
-	S3_CONFIG               S3Config
+	// HTTP_SLOW_REQUEST_THRESHOLD flags slow requests in traces, metrics and
+	// the access log.
+	HTTP_SLOW_REQUEST_THRESHOLD time.Duration
+	APP_CONFIG                  AppConfig
+	CORS_CONFIG                 CORSConfig
+	SECURITY_CONFIG             ConfigSecurity
+	S3_CONFIG                   S3Config
 }
 type AppConfig struct {
 	APP_PORT string
@@ -63,13 +66,14 @@ func LoadConfig() *Config {
 	}
 
 	return &Config{
-		DB_HOST:                 utils.GetEnv("DATABASE_HOST", "127.0.0.1"),
-		DB_PORT:                 utils.GetEnv("DATABASE_PORT", "5432"),
-		DB_PASSWORD:             utils.GetEnv("DATABASE_PASSWORD", ""),
-		DB_USER:                 utils.GetEnv("DATABASE_USER", "postgres"),
-		DB_NAME:                 utils.GetEnv("DATABASE_NAME", ""),
-		SSL_MODE:                utils.GetEnv("SSL_MODE", "disable"),
-		DB_SLOW_QUERY_THRESHOLD: utils.GetEnvAsDuration("DB_SLOW_QUERY_THRESHOLD", 200*time.Millisecond),
+		DB_HOST:                     utils.GetEnv("DATABASE_HOST", "127.0.0.1"),
+		DB_PORT:                     utils.GetEnv("DATABASE_PORT", "5432"),
+		DB_PASSWORD:                 utils.GetEnv("DATABASE_PASSWORD", ""),
+		DB_USER:                     utils.GetEnv("DATABASE_USER", "postgres"),
+		DB_NAME:                     utils.GetEnv("DATABASE_NAME", ""),
+		SSL_MODE:                    utils.GetEnv("SSL_MODE", "disable"),
+		DB_SLOW_QUERY_THRESHOLD:     utils.GetEnvAsDuration("DB_SLOW_QUERY_THRESHOLD", 200*time.Millisecond),
+		HTTP_SLOW_REQUEST_THRESHOLD: utils.GetEnvAsDuration("HTTP_SLOW_REQUEST_THRESHOLD", time.Second),
 		APP_CONFIG: AppConfig{
 			APP_PORT: utils.GetEnv("APP_PORT", "8989"),
 		},

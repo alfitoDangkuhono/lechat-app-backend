@@ -2,6 +2,7 @@ package controllers_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -53,40 +54,40 @@ type authenticationStub struct {
 	updatePublicKeysResult dto.PublicKeyDto
 }
 
-func (s *authenticationStub) Registration(req request.AddUserRequest) (models.Users, error) {
+func (s *authenticationStub) Registration(ctx context.Context, req request.AddUserRequest) (models.Users, error) {
 	s.calls++
 	s.req = req
 	return s.user, s.err
 }
 
-func (s *authenticationStub) CredentialLogin(email string, password string) (dto.LoginDto, error) {
+func (s *authenticationStub) CredentialLogin(ctx context.Context, email string, password string) (dto.LoginDto, error) {
 	s.loginCalls++
 	s.loginEmail = email
 	s.loginPassword = password
 	return s.login, s.loginErr
 }
 
-func (s *authenticationStub) GetProfile(userID uint) (dto.ProfileDto, error) {
+func (s *authenticationStub) GetProfile(ctx context.Context, userID uint) (dto.ProfileDto, error) {
 	s.profileCalls++
 	s.profileUserID = userID
 	return s.profile, s.profileErr
 }
 
-func (s *authenticationStub) UpdateProfile(userID uint, req request.ProfileRequest) (dto.ProfileDto, error) {
+func (s *authenticationStub) UpdateProfile(ctx context.Context, userID uint, req request.ProfileRequest) (dto.ProfileDto, error) {
 	s.updateProfileCalls++
 	s.updateProfileUserID = userID
 	s.updateProfileRequest = req
 	return s.updatedProfile, s.updateProfileErr
 }
 
-func (s *authenticationStub) UpdatePublicKeys(userId uint, req request.UpdatePublicKeysRequest) (dto.PublicKeyDto, error) {
+func (s *authenticationStub) UpdatePublicKeys(ctx context.Context, userId uint, req request.UpdatePublicKeysRequest) (dto.PublicKeyDto, error) {
 	s.updatePublicKeyCalls++
 	s.updatePublicKeyId = userId
 	s.updatePublicKey = req
 	return s.updatedPublicKey, s.updatePublicKeyError
 }
 
-func (s *authenticationStub) GetUserPublicKey(userID uint) (dto.PublicKeyDto, error) {
+func (s *authenticationStub) GetUserPublicKey(ctx context.Context, userID uint) (dto.PublicKeyDto, error) {
 	return dto.PublicKeyDto{}, nil
 }
 
@@ -114,7 +115,7 @@ type tokenRevocationStoreStub struct {
 	err     error
 }
 
-func (s *tokenRevocationStoreStub) Revoke(tokenID string, _ time.Time) error {
+func (s *tokenRevocationStoreStub) Revoke(ctx context.Context, tokenID string, _ time.Time) error {
 	if s.err != nil {
 		return s.err
 	}
@@ -122,7 +123,7 @@ func (s *tokenRevocationStoreStub) Revoke(tokenID string, _ time.Time) error {
 	return nil
 }
 
-func (s *tokenRevocationStoreStub) IsRevoked(tokenID string) (bool, error) {
+func (s *tokenRevocationStoreStub) IsRevoked(ctx context.Context, tokenID string) (bool, error) {
 	if s.err != nil {
 		return false, s.err
 	}
@@ -147,7 +148,7 @@ func (s *jwtStub) GenerateToken(userID uint, username string, email string, isRe
 	return "signed-token", nil
 }
 
-func (s *jwtStub) ValidateToken(token string) (*models.JwtClaims, error) {
+func (s *jwtStub) ValidateToken(ctx context.Context, token string) (*models.JwtClaims, error) {
 	s.validateCall++
 	s.validated = token
 	if s.validateErr != nil {
@@ -159,7 +160,7 @@ func (s *jwtStub) ValidateToken(token string) (*models.JwtClaims, error) {
 	return s.claims, nil
 }
 
-func (s *jwtStub) RevokeToken(tokenID string, expiresAt time.Time) error {
+func (s *jwtStub) RevokeToken(ctx context.Context, tokenID string, expiresAt time.Time) error {
 	s.revokeCalls++
 	s.revokedID = tokenID
 	s.revokedAt = expiresAt
@@ -1079,7 +1080,7 @@ func TestJWTServiceRejectsRevokedToken(t *testing.T) {
 		t.Fatalf("generate token: %v", err)
 	}
 
-	claims, err := jwtService.ValidateToken(token)
+	claims, err := jwtService.ValidateToken(context.Background(), token)
 	if err != nil {
 		t.Fatalf("validate token before logout: %v", err)
 	}
@@ -1087,10 +1088,10 @@ func TestJWTServiceRejectsRevokedToken(t *testing.T) {
 		t.Fatalf("generated token is missing revocation claims: %#v", claims)
 	}
 
-	if err := jwtService.RevokeToken(claims.ID, claims.ExpiresAt.Time); err != nil {
+	if err := jwtService.RevokeToken(context.Background(), claims.ID, claims.ExpiresAt.Time); err != nil {
 		t.Fatalf("revoke token: %v", err)
 	}
-	if _, err := jwtService.ValidateToken(token); !errors.Is(err, constant.ErrTokenRevoked) {
+	if _, err := jwtService.ValidateToken(context.Background(), token); !errors.Is(err, constant.ErrTokenRevoked) {
 		t.Errorf("expected revoked-token error, got %v", err)
 	}
 }
@@ -1105,7 +1106,7 @@ func TestJWTServiceFailsValidationWhenRevocationStoreIsUnavailable(t *testing.T)
 	}
 
 	store.err = errors.New("database unavailable")
-	if _, err := jwtService.ValidateToken(token); !errors.Is(err, constant.ErrTokenRevocationDB) {
+	if _, err := jwtService.ValidateToken(context.Background(), token); !errors.Is(err, constant.ErrTokenRevocationDB) {
 		t.Errorf("expected revocation-store error, got %v", err)
 	}
 }
@@ -1123,7 +1124,7 @@ func TestJWTServiceCanRevokeLegacyTokenWithoutID(t *testing.T) {
 		t.Fatalf("sign legacy token: %v", err)
 	}
 
-	claims, err := jwtService.ValidateToken(legacyToken)
+	claims, err := jwtService.ValidateToken(context.Background(), legacyToken)
 	if err != nil {
 		t.Fatalf("validate legacy token: %v", err)
 	}
@@ -1132,10 +1133,10 @@ func TestJWTServiceCanRevokeLegacyTokenWithoutID(t *testing.T) {
 	}
 
 	tokenID := helpers.TokenRevocationID(legacyToken)
-	if err := jwtService.RevokeToken(tokenID, claims.ExpiresAt.Time); err != nil {
+	if err := jwtService.RevokeToken(context.Background(), tokenID, claims.ExpiresAt.Time); err != nil {
 		t.Fatalf("revoke legacy token: %v", err)
 	}
-	if _, err := jwtService.ValidateToken(legacyToken); !errors.Is(err, constant.ErrTokenRevoked) {
+	if _, err := jwtService.ValidateToken(context.Background(), legacyToken); !errors.Is(err, constant.ErrTokenRevoked) {
 		t.Errorf("expected revoked-token error, got %v", err)
 	}
 }

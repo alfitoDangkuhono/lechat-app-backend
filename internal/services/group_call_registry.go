@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"lechat-backend/internal/constant"
+	"lechat-backend/internal/observability"
 )
 
 // MaxGroupCallParticipants caps a mesh call; beyond this an SFU is needed.
@@ -32,8 +33,8 @@ type GroupCallSnapshot struct {
 
 type groupParticipant struct {
 	GroupCallParticipant
-	seq      uint64
-	client   *RealtimeClient
+	seq    uint64
+	client *RealtimeClient
 }
 
 type groupCall struct {
@@ -43,6 +44,8 @@ type groupCall struct {
 	startedBy      uint
 	startedAt      time.Time
 	participants   map[uint]*groupParticipant
+	// peakParticipants is the most participants seen at once (telemetry).
+	peakParticipants int
 }
 
 // GroupCallRegistry holds in-memory mesh call rooms, one per group
@@ -65,6 +68,16 @@ func NewGroupCallRegistry() *GroupCallRegistry {
 		calls:          make(map[string]*groupCall),
 		byConversation: make(map[string]string),
 	}
+}
+
+// Stats reports active group calls and their total participants.
+func (r *GroupCallRegistry) Stats() (calls, participants int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, call := range r.calls {
+		participants += len(call.participants)
+	}
+	return len(r.calls), participants
 }
 
 // Empty reports whether no group call is active (cheap pre-check before
@@ -126,6 +139,7 @@ func (r *GroupCallRegistry) Start(callID, conversationID, media string, starter 
 		participants:   make(map[uint]*groupParticipant),
 	}
 	call.participants[starter.ID] = r.newParticipant(starter, media, now, client)
+	call.peakParticipants = max(call.peakParticipants, len(call.participants))
 	r.calls[callID] = call
 	r.byConversation[conversationID] = callID
 	notify(call.snapshot())
@@ -150,6 +164,7 @@ func (r *GroupCallRegistry) Join(callID, conversationID string, party CallParty,
 		return constant.ErrCallFull
 	}
 	call.participants[party.ID] = r.newParticipant(party, call.media, time.Now(), client)
+	call.peakParticipants = max(call.peakParticipants, len(call.participants))
 	notify(call.snapshot(), false)
 	return nil
 }
@@ -288,6 +303,7 @@ func (r *GroupCallRegistry) removeLocked(call *groupCall, userID uint, notify fu
 	if len(call.participants) == 0 {
 		delete(r.calls, call.id)
 		delete(r.byConversation, call.conversationID)
+		observability.RecordCallEnded("group", "ended", call.peakParticipants > 1, call.startedAt)
 	}
 	notify(call.snapshot())
 }

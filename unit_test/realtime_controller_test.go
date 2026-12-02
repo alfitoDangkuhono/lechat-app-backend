@@ -1,6 +1,7 @@
 package controllers_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -22,11 +23,11 @@ type realtimeChatStub struct {
 	interfaces.IChat
 }
 
-func (realtimeChatStub) ListMessages(uint, string, string, int) ([]dto.MessageDto, error) {
+func (realtimeChatStub) ListMessages(context.Context, uint, string, string, int) ([]dto.MessageDto, error) {
 	return []dto.MessageDto{{ID: "message-id"}}, nil
 }
 
-func (realtimeChatStub) SendMessage(userID uint, conversationID string, req request.SendMessageRequest) (dto.MessageDto, error) {
+func (realtimeChatStub) SendMessage(ctx context.Context, userID uint, conversationID string, req request.SendMessageRequest) (dto.MessageDto, error) {
 	body := req.Body
 	return dto.MessageDto{
 		ID:              "message-id",
@@ -39,7 +40,7 @@ func (realtimeChatStub) SendMessage(userID uint, conversationID string, req requ
 	}, nil
 }
 
-func (realtimeChatStub) ActiveMemberIDs(string) ([]uint, error) {
+func (realtimeChatStub) ActiveMemberIDs(context.Context, string) ([]uint, error) {
 	return []uint{7}, nil
 }
 
@@ -47,7 +48,7 @@ type receiptChatStub struct {
 	realtimeChatStub
 }
 
-func (receiptChatStub) MarkRead(uint, string, request.MarkReadRequest) (dto.ReadReceiptDto, error) {
+func (receiptChatStub) MarkRead(context.Context, uint, string, request.MarkReadRequest) (dto.ReadReceiptDto, error) {
 	return dto.ReadReceiptDto{
 		ConversationID:   "123e4567-e89b-12d3-a456-426614174000",
 		ThroughMessageID: "123e4567-e89b-12d3-a456-426614174001",
@@ -59,7 +60,7 @@ type realtimeJWTStub struct {
 	interfaces.IJwtInterface
 }
 
-func (realtimeJWTStub) ValidateToken(string) (*models.JwtClaims, error) {
+func (realtimeJWTStub) ValidateToken(context.Context, string) (*models.JwtClaims, error) {
 	return &models.JwtClaims{
 		UserId:    7,
 		TokenType: models.TokenTypeAccess,
@@ -73,7 +74,7 @@ type receiptJWTStub struct {
 	interfaces.IJwtInterface
 }
 
-func (receiptJWTStub) ValidateToken(token string) (*models.JwtClaims, error) {
+func (receiptJWTStub) ValidateToken(ctx context.Context, token string) (*models.JwtClaims, error) {
 	userID := uint(7)
 	if token == "sender-token" {
 		userID = 8

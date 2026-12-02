@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"strconv"
 	"time"
@@ -56,7 +57,7 @@ func newGroupCallState(eventType string, snapshot services.GroupCallSnapshot) gr
 
 // relayGroupCallFrame handles call.* frames of a group (mesh) call. members
 // is the conversation's member list when the caller already loaded it.
-func (c *RealtimeController) relayGroupCallFrame(client *services.RealtimeClient, userID uint, frameType string, fields callFrameFields, members []dto.ConversationMemberDto) error {
+func (c *RealtimeController) relayGroupCallFrame(ctx context.Context, client *services.RealtimeClient, userID uint, frameType string, fields callFrameFields, members []dto.ConversationMemberDto) error {
 	event, err := buildCallEvent(frameType, fields)
 	if err != nil {
 		return err
@@ -65,7 +66,7 @@ func (c *RealtimeController) relayGroupCallFrame(client *services.RealtimeClient
 		if members != nil {
 			return members, nil
 		}
-		conversationType, loaded, err := c.chat.CallParticipants(userID, fields.ConversationID)
+		conversationType, loaded, err := c.chat.CallParticipants(ctx, userID, fields.ConversationID)
 		if err != nil {
 			return nil, err
 		}
@@ -166,7 +167,7 @@ func (c *RealtimeController) relayGroupCallFrame(client *services.RealtimeClient
 		if !ok || snapshot.ConversationID != fields.ConversationID {
 			return constant.ErrChatForbidden
 		}
-		memberIDs := c.groupStateRecipients(snapshot)
+		memberIDs := c.groupStateRecipients(ctx, snapshot)
 		return c.groupCalls.Leave(fields.CallID, userID, c.broadcastGroupState(memberIDs))
 	}
 	return constant.ErrChatInvalidRequest
@@ -180,7 +181,7 @@ func (c *RealtimeController) GroupMemberRemoved(conversationID string, userID ui
 		return
 	}
 	recipients := []uint{userID}
-	if memberIDs, err := c.chat.ActiveMemberIDs(conversationID); err == nil {
+	if memberIDs, err := c.chat.ActiveMemberIDs(context.Background(), conversationID); err == nil {
 		recipients = append(recipients, memberIDs...)
 	}
 	c.groupCalls.RemoveMember(conversationID, userID, c.broadcastGroupState(recipients))
@@ -188,10 +189,10 @@ func (c *RealtimeController) GroupMemberRemoved(conversationID string, userID ui
 
 // sendGroupCalls sends the snapshot of active rooms in the user's groups right
 // after auth.ok. It is always sent, even when empty, so stale banners clear.
-func (c *RealtimeController) sendGroupCalls(client *services.RealtimeClient, userID uint) {
+func (c *RealtimeController) sendGroupCalls(ctx context.Context, client *services.RealtimeClient, userID uint) {
 	calls := make([]groupCallState, 0)
 	if !c.groupCalls.Empty() {
-		conversationIDs, err := c.chat.ActiveGroupConversationIDs(userID)
+		conversationIDs, err := c.chat.ActiveGroupConversationIDs(ctx, userID)
 		if err != nil {
 			return
 		}
@@ -211,7 +212,7 @@ func (c *RealtimeController) groupSocketClosed(client *services.RealtimeClient) 
 			if !ok {
 				return
 			}
-			c.groupCalls.ExpireDetached(callID, userID, c.broadcastGroupState(c.groupStateRecipients(snapshot)))
+			c.groupCalls.ExpireDetached(callID, userID, c.broadcastGroupState(c.groupStateRecipients(context.Background(), snapshot)))
 		})
 	}
 }
@@ -221,17 +222,17 @@ func (c *RealtimeController) closeLonelyGroupCall(callID string) {
 	if !ok || len(snapshot.Participants) != 1 {
 		return
 	}
-	c.groupCalls.CloseIfAlone(callID, c.broadcastGroupState(c.groupStateRecipients(snapshot)))
+	c.groupCalls.CloseIfAlone(callID, c.broadcastGroupState(c.groupStateRecipients(context.Background(), snapshot)))
 }
 
 // groupStateRecipients returns every active group member, plus the current
 // participants as a fallback should the member lookup fail.
-func (c *RealtimeController) groupStateRecipients(snapshot services.GroupCallSnapshot) []uint {
+func (c *RealtimeController) groupStateRecipients(ctx context.Context, snapshot services.GroupCallSnapshot) []uint {
 	recipients := make([]uint, 0, len(snapshot.Participants))
 	for _, p := range snapshot.Participants {
 		recipients = append(recipients, p.ID)
 	}
-	if memberIDs, err := c.chat.ActiveMemberIDs(snapshot.ConversationID); err == nil {
+	if memberIDs, err := c.chat.ActiveMemberIDs(ctx, snapshot.ConversationID); err == nil {
 		recipients = append(recipients, memberIDs...)
 	}
 	return recipients

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"lechat-backend/internal/constant"
 	"lechat-backend/internal/database/dto"
@@ -25,14 +26,14 @@ func NewAuthenticationService(AuthenticatuonRepository *repository.Authenticatio
 	}
 }
 
-func (s *AuthenticationService) Registration(req request.AddUserRequest) (models.Users, error) {
+func (s *AuthenticationService) Registration(ctx context.Context, req request.AddUserRequest) (models.Users, error) {
 	newUser := models.Users{
 		Username: req.Username,
 		Email:    req.Email,
 		Password: utils.HashPassword(req.Password),
 		Phone:    req.Phone,
 	}
-	return s.authenticationRepository.CreateUser(newUser)
+	return s.authenticationRepository.CreateUser(ctx, newUser)
 }
 
 var (
@@ -43,8 +44,8 @@ var (
 // CredentialLogin returns constant.ErrInvalidCredentials for both an unknown
 // email and a wrong password so callers cannot enumerate accounts. Other
 // errors (e.g. database failures) are returned as-is.
-func (s *AuthenticationService) CredentialLogin(email string, password string) (dto.LoginDto, error) {
-	login, err := s.authenticationRepository.FindEmailLogin(email)
+func (s *AuthenticationService) CredentialLogin(ctx context.Context, email string, password string) (dto.LoginDto, error) {
+	login, err := s.authenticationRepository.FindEmailLogin(ctx, email)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// Spend the same bcrypt work as a real comparison so response timing
 		// does not reveal whether the email exists.
@@ -61,13 +62,13 @@ func (s *AuthenticationService) CredentialLogin(email string, password string) (
 	return login, nil
 }
 
-func (s *AuthenticationService) GetProfile(userID uint) (dto.ProfileDto, error) {
-	return s.authenticationRepository.FindProfile(userID)
+func (s *AuthenticationService) GetProfile(ctx context.Context, userID uint) (dto.ProfileDto, error) {
+	return s.authenticationRepository.FindProfile(ctx, userID)
 }
 
-func (s *AuthenticationService) UpdateProfile(UserId uint, req request.ProfileRequest) (dto.ProfileDto, error) {
+func (s *AuthenticationService) UpdateProfile(ctx context.Context, UserId uint, req request.ProfileRequest) (dto.ProfileDto, error) {
 
-	profile, err := s.authenticationRepository.FindProfile(UserId)
+	profile, err := s.authenticationRepository.FindProfile(ctx, UserId)
 	// check if the user exists
 	if err != nil {
 		return dto.ProfileDto{}, errors.New("user_not_found")
@@ -76,20 +77,20 @@ func (s *AuthenticationService) UpdateProfile(UserId uint, req request.ProfileRe
 	if profile.FirstName == req.FirstName && profile.LastName == req.LastName && profile.Phone == req.Phone && profile.About == req.About {
 		return dto.ProfileDto{}, errors.New("no_changes_detected")
 	}
-	return s.authenticationRepository.UpdateProfile(UserId, req)
+	return s.authenticationRepository.UpdateProfile(ctx, UserId, req)
 }
 
-func (s *AuthenticationService) UpdatePublicKeys(userId uint, req request.UpdatePublicKeysRequest) (dto.PublicKeyDto, error) {
+func (s *AuthenticationService) UpdatePublicKeys(ctx context.Context, userId uint, req request.UpdatePublicKeysRequest) (dto.PublicKeyDto, error) {
 	if !helpers.IsValidPublicKeyP256(req.PublicKey) {
 		return dto.PublicKeyDto{}, constant.ErrInvalidPublicKey
 	}
-	publicKeyDto, err := s.authenticationRepository.UpdatePublicKeys(userId, req)
+	publicKeyDto, err := s.authenticationRepository.UpdatePublicKeys(ctx, userId, req)
 	if err != nil {
 		return dto.PublicKeyDto{}, err
 	}
 	return publicKeyDto, nil
 }
 
-func (s *AuthenticationService) GetUserPublicKey(userID uint) (dto.PublicKeyDto, error) {
-	return s.authenticationRepository.FindPublicKeyByUserID(userID)
+func (s *AuthenticationService) GetUserPublicKey(ctx context.Context, userID uint) (dto.PublicKeyDto, error) {
+	return s.authenticationRepository.FindPublicKeyByUserID(ctx, userID)
 }

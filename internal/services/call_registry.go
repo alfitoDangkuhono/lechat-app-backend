@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"lechat-backend/internal/constant"
+	"lechat-backend/internal/observability"
 )
 
 const (
@@ -137,7 +138,17 @@ func (r *CallRegistry) Touch(callID string, client *RealtimeClient) {
 func (r *CallRegistry) End(callID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.calls, callID)
+	if call, ok := r.calls[callID]; ok {
+		observability.RecordCallEnded("direct", "ended", call.Accepted, call.CreatedAt)
+		delete(r.calls, callID)
+	}
+}
+
+// ActiveCount reports how many 1:1 calls are ringing or in progress.
+func (r *CallRegistry) ActiveCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.calls)
 }
 
 // Detach unbinds a closed socket from every call it was carrying and returns
@@ -177,6 +188,7 @@ func (r *CallRegistry) ExpireDetached(callID string, userID uint) (CallSession, 
 		return CallSession{}, false
 	}
 	delete(r.calls, callID)
+	observability.RecordCallEnded("direct", "disconnected", call.Accepted, call.CreatedAt)
 	return call.CallSession, true
 }
 
@@ -184,6 +196,7 @@ func (r *CallRegistry) purgeLocked(now time.Time) {
 	for id, call := range r.calls {
 		if !call.Accepted && now.Sub(call.CreatedAt) > callRingingTTL {
 			delete(r.calls, id)
+			observability.RecordCallEnded("direct", "ring_timeout", false, call.CreatedAt)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"lechat-backend/internal/constant"
 	"lechat-backend/internal/database/models"
 	"lechat-backend/internal/interfaces"
+	"lechat-backend/internal/observability"
 	"lechat-backend/internal/request"
 	"lechat-backend/internal/services"
 
@@ -28,32 +30,32 @@ const (
 )
 
 type RealtimeController struct {
-	chat     interfaces.IChat
-	jwt      interfaces.IJwtInterface
-	hub       *services.RealtimeHub
+	chat       interfaces.IChat
+	jwt        interfaces.IJwtInterface
+	hub        *services.RealtimeHub
 	calls      *services.CallRegistry
 	groupCalls *services.GroupCallRegistry
-	callGrace time.Duration
-	origins   map[string]struct{}
-	upgrader  websocket.Upgrader
+	callGrace  time.Duration
+	origins    map[string]struct{}
+	upgrader   websocket.Upgrader
 }
 
 type realtimeFrame struct {
-	Type              string     `json:"type,omitempty"`
-	Token             string     `json:"token,omitempty"`
-	ConversationID    string     `json:"conversation_id,omitempty"`
-	BeforeID          string     `json:"before_id,omitempty"`
-	Limit             int        `json:"limit,omitempty"`
-	ClientMessageID   string     `json:"client_message_id,omitempty"`
-	MessageType       string     `json:"message_type,omitempty"`
-	Body              string     `json:"body,omitempty"`
-	EncryptionVersion *int       `json:"encryption_version,omitempty"`
-	KeyVersion        *int       `json:"key_version,omitempty"`
-	Ciphertext        *string    `json:"ciphertext,omitempty"`
-	IV                *string    `json:"iv,omitempty"`
-	ReplyToMessageID  *string    `json:"reply_to_message_id,omitempty"`
-	MessageID         string     `json:"message_id,omitempty"`
-	ThroughMessageID  string     `json:"through_message_id,omitempty"`
+	Type              string  `json:"type,omitempty"`
+	Token             string  `json:"token,omitempty"`
+	ConversationID    string  `json:"conversation_id,omitempty"`
+	BeforeID          string  `json:"before_id,omitempty"`
+	Limit             int     `json:"limit,omitempty"`
+	ClientMessageID   string  `json:"client_message_id,omitempty"`
+	MessageType       string  `json:"message_type,omitempty"`
+	Body              string  `json:"body,omitempty"`
+	EncryptionVersion *int    `json:"encryption_version,omitempty"`
+	KeyVersion        *int    `json:"key_version,omitempty"`
+	Ciphertext        *string `json:"ciphertext,omitempty"`
+	IV                *string `json:"iv,omitempty"`
+	ReplyToMessageID  *string `json:"reply_to_message_id,omitempty"`
+	MessageID         string  `json:"message_id,omitempty"`
+	ThroughMessageID  string  `json:"through_message_id,omitempty"`
 
 	// WebRTC call signaling (see docs/WEBRTC_CALL_CONTRACT.md).
 	CallID    string          `json:"call_id,omitempty"`
@@ -84,20 +86,36 @@ func NewRealtimeController(chat interfaces.IChat, jwt interfaces.IJwtInterface, 
 	}
 
 	controller := &RealtimeController{
-		chat:      chat,
-		jwt:       jwt,
-		hub:       hub,
+		chat:       chat,
+		jwt:        jwt,
+		hub:        hub,
 		calls:      services.NewCallRegistry(),
 		groupCalls: services.NewGroupCallRegistry(),
-		callGrace: defaultCallReconnectGrace,
-		origins:   origins,
+		callGrace:  defaultCallReconnectGrace,
+		origins:    origins,
 	}
+	// Telemetry is best-effort: a registration failure is reported through
+	// the OTel error handler and must not stop the realtime server.
+	_, _ = observability.RegisterRealtimeGauges(controller.realtimeStats)
 	controller.upgrader = websocket.Upgrader{
 		ReadBufferSize:  4096,
 		WriteBufferSize: 4096,
 		CheckOrigin:     controller.checkOrigin,
 	}
 	return controller
+}
+
+func (c *RealtimeController) realtimeStats() observability.RealtimeStats {
+	connections, users, rooms := c.hub.Stats()
+	groupCalls, groupMembers := c.groupCalls.Stats()
+	return observability.RealtimeStats{
+		Connections:      connections,
+		OnlineUsers:      users,
+		Rooms:            rooms,
+		DirectCalls:      c.calls.ActiveCount(),
+		GroupCalls:       groupCalls,
+		GroupCallMembers: groupMembers,
+	}
 }
 
 func (c *RealtimeController) Serve(ctx *gin.Context) {
@@ -110,7 +128,7 @@ func (c *RealtimeController) Serve(ctx *gin.Context) {
 	var claims *models.JwtClaims
 	if token != "" {
 		var err error
-		claims, err = c.validateAccessToken(token)
+		claims, err = c.validateAccessToken(ctx.Request.Context(), token)
 		if err != nil {
 			ctx.JSON(http.StatusUnauthorized, gin.H{"code": http.StatusUnauthorized, "message": constant.ErrInvalidToken.Error()})
 			return
@@ -130,7 +148,7 @@ func (c *RealtimeController) Serve(ctx *gin.Context) {
 			_ = conn.Close()
 			return
 		}
-		claims, err = c.validateAccessToken(frame.Token)
+		claims, err = c.validateAccessToken(ctx.Request.Context(), frame.Token)
 		if err != nil {
 			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "invalid access token"), time.Now().Add(realtimeWriteWait))
 			_ = conn.Close()
@@ -144,7 +162,10 @@ func (c *RealtimeController) Serve(ctx *gin.Context) {
 		return conn.SetReadDeadline(time.Now().Add(realtimePongWait))
 	})
 
+	observability.SetGinUser(ctx, claims.UserId)
 	client := c.hub.Register(claims.UserId)
+	endSession := observability.StartRealtimeSession(ctx.Request.Context())
+	defer endSession()
 	defer func() {
 		c.hub.Unregister(client)
 		_ = conn.Close()
@@ -153,10 +174,10 @@ func (c *RealtimeController) Serve(ctx *gin.Context) {
 	if !c.hub.Send(client, realtimeEvent{Type: "auth.ok", Data: gin.H{"user_id": claims.UserId}}) {
 		return
 	}
-	c.sendGroupCalls(client, claims.UserId)
+	c.sendGroupCalls(ctx.Request.Context(), client, claims.UserId)
 
 	go c.writePump(conn, client, token)
-	c.readPump(conn, client, claims.UserId)
+	c.readPump(ctx.Request.Context(), conn, client, claims.UserId)
 }
 
 func (c *RealtimeController) checkOrigin(req *http.Request) bool {
@@ -176,8 +197,8 @@ func bearerToken(header string) string {
 	return parts[1]
 }
 
-func (c *RealtimeController) validateAccessToken(token string) (*models.JwtClaims, error) {
-	claims, err := c.jwt.ValidateToken(token)
+func (c *RealtimeController) validateAccessToken(ctx context.Context, token string) (*models.JwtClaims, error) {
+	claims, err := c.jwt.ValidateToken(ctx, token)
 	if err != nil {
 		return nil, err
 	}
@@ -188,21 +209,24 @@ func (c *RealtimeController) validateAccessToken(token string) (*models.JwtClaim
 	return claims, nil
 }
 
-func (c *RealtimeController) readPump(conn *websocket.Conn, client *services.RealtimeClient, userID uint) {
+func (c *RealtimeController) readPump(sessionCtx context.Context, conn *websocket.Conn, client *services.RealtimeClient, userID uint) {
 	for {
 		var frame realtimeFrame
 		if err := conn.ReadJSON(&frame); err != nil {
 			return
 		}
-		if err := c.handleFrame(client, userID, frame); err != nil {
+		frameCtx, endFrame := observability.StartRealtimeFrame(sessionCtx, frame.Type, userID)
+		err := c.handleFrame(frameCtx, client, userID, frame)
+		endFrame(err)
+		if err != nil {
 			c.hub.Send(client, realtimeEvent{Type: "error", Error: realtimeErrorMessage(err)})
 		}
 	}
 }
 
-func (c *RealtimeController) handleFrame(client *services.RealtimeClient, userID uint, frame realtimeFrame) error {
+func (c *RealtimeController) handleFrame(ctx context.Context, client *services.RealtimeClient, userID uint, frame realtimeFrame) error {
 	if isCallFrame(frame.Type) {
-		c.handleCallFrame(client, userID, frame)
+		c.handleCallFrame(ctx, client, userID, frame)
 		return nil
 	}
 	switch frame.Type {
@@ -214,7 +238,7 @@ func (c *RealtimeController) handleFrame(client *services.RealtimeClient, userID
 		if limit == 0 {
 			limit = 50
 		}
-		messages, err := c.chat.ListMessages(userID, frame.ConversationID, frame.BeforeID, limit)
+		messages, err := c.chat.ListMessages(ctx, userID, frame.ConversationID, frame.BeforeID, limit)
 		if err != nil {
 			return err
 		}
@@ -249,7 +273,7 @@ func (c *RealtimeController) handleFrame(client *services.RealtimeClient, userID
 		if !c.hub.IsJoined(client, frame.ConversationID) {
 			return constant.ErrChatForbidden
 		}
-		message, err := c.chat.SendMessage(userID, frame.ConversationID, request.SendMessageRequest{
+		message, err := c.chat.SendMessage(ctx, userID, frame.ConversationID, request.SendMessageRequest{
 			ClientMessageID:   frame.ClientMessageID,
 			Type:              frame.MessageType,
 			Body:              frame.Body,
@@ -262,7 +286,7 @@ func (c *RealtimeController) handleFrame(client *services.RealtimeClient, userID
 		if err != nil {
 			return err
 		}
-		return c.broadcastConversationMembers(frame.ConversationID, realtimeEvent{
+		return c.broadcastConversationMembers(ctx, frame.ConversationID, realtimeEvent{
 			Type:           "message.created",
 			ConversationID: frame.ConversationID,
 			Data:           message,
@@ -276,18 +300,18 @@ func (c *RealtimeController) handleFrame(client *services.RealtimeClient, userID
 		}
 		req := request.MarkReadRequest{ThroughMessageID: frame.ThroughMessageID}
 		if frame.Type == "receipt.delivered" {
-			receipt, err := c.chat.MarkDelivered(userID, frame.ConversationID, req)
+			receipt, err := c.chat.MarkDelivered(ctx, userID, frame.ConversationID, req)
 			if err != nil {
 				return err
 			}
-			return c.broadcastConversation(frame.ConversationID, realtimeEvent{
+			return c.broadcastConversation(ctx, frame.ConversationID, realtimeEvent{
 				Type:           "receipt.delivered",
 				ConversationID: frame.ConversationID,
 				Data:           receipt,
 			})
 		}
 
-		receipt, err := c.chat.MarkRead(userID, frame.ConversationID, req)
+		receipt, err := c.chat.MarkRead(ctx, userID, frame.ConversationID, req)
 		if err != nil {
 			return err
 		}
@@ -302,11 +326,11 @@ func (c *RealtimeController) handleFrame(client *services.RealtimeClient, userID
 		if !uuidPattern.MatchString(frame.MessageID) {
 			return constant.ErrChatInvalidRequest
 		}
-		message, err := c.chat.EditMessage(userID, frame.MessageID, request.EditMessageRequest{Body: frame.Body})
+		message, err := c.chat.EditMessage(ctx, userID, frame.MessageID, request.EditMessageRequest{Body: frame.Body})
 		if err != nil {
 			return err
 		}
-		return c.broadcastConversation(message.ConversationID, realtimeEvent{
+		return c.broadcastConversation(ctx, message.ConversationID, realtimeEvent{
 			Type:           "message.updated",
 			ConversationID: message.ConversationID,
 			Data:           message,
@@ -315,11 +339,11 @@ func (c *RealtimeController) handleFrame(client *services.RealtimeClient, userID
 		if !uuidPattern.MatchString(frame.MessageID) {
 			return constant.ErrChatInvalidRequest
 		}
-		message, err := c.chat.DeleteMessage(userID, frame.MessageID)
+		message, err := c.chat.DeleteMessage(ctx, userID, frame.MessageID)
 		if err != nil {
 			return err
 		}
-		return c.broadcastConversation(message.ConversationID, realtimeEvent{
+		return c.broadcastConversation(ctx, message.ConversationID, realtimeEvent{
 			Type:           "message.deleted",
 			ConversationID: message.ConversationID,
 			Data:           message,
@@ -329,16 +353,16 @@ func (c *RealtimeController) handleFrame(client *services.RealtimeClient, userID
 	}
 }
 
-func (c *RealtimeController) broadcastConversation(conversationID string, event realtimeEvent) error {
-	memberIDs, err := c.chat.ActiveMemberIDs(conversationID)
+func (c *RealtimeController) broadcastConversation(ctx context.Context, conversationID string, event realtimeEvent) error {
+	memberIDs, err := c.chat.ActiveMemberIDs(ctx, conversationID)
 	if err != nil {
 		return err
 	}
 	return c.hub.Broadcast(conversationID, memberIDs, event)
 }
 
-func (c *RealtimeController) broadcastConversationMembers(conversationID string, event realtimeEvent) error {
-	memberIDs, err := c.chat.ActiveMemberIDs(conversationID)
+func (c *RealtimeController) broadcastConversationMembers(ctx context.Context, conversationID string, event realtimeEvent) error {
+	memberIDs, err := c.chat.ActiveMemberIDs(ctx, conversationID)
 	if err != nil {
 		return err
 	}
@@ -359,7 +383,7 @@ func (c *RealtimeController) writePump(conn *websocket.Conn, client *services.Re
 				return
 			}
 		case <-authTicker.C:
-			if _, err := c.validateAccessToken(token); err != nil {
+			if _, err := c.validateAccessToken(context.Background(), token); err != nil {
 				_ = conn.SetWriteDeadline(time.Now().Add(realtimeWriteWait))
 				_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "access token expired or revoked"))
 				return

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/base64"
 	"math"
 	"regexp"
@@ -81,7 +82,7 @@ func (l *messageRateLimiter) allow(userID uint) bool {
 	return true
 }
 
-func (s *ChatService) CreateConversation(userID uint, req request.CreateConversationRequest) (dto.ConversationCreationDto, error) {
+func (s *ChatService) CreateConversation(ctx context.Context, userID uint, req request.CreateConversationRequest) (dto.ConversationCreationDto, error) {
 	if req.Type != "direct" && req.Type != "group" {
 		return dto.ConversationCreationDto{}, constant.ErrChatInvalidRequest
 	}
@@ -122,33 +123,33 @@ func (s *ChatService) CreateConversation(userID uint, req request.CreateConversa
 		req.Title = &title
 	}
 
-	conversationID, created, err := s.chatRepository.CreateConversation(userID, req, memberIDs)
+	conversationID, created, err := s.chatRepository.CreateConversation(ctx, userID, req, memberIDs)
 	if err != nil {
 		return dto.ConversationCreationDto{}, err
 	}
-	conversation, err := s.chatRepository.GetConversation(userID, conversationID)
+	conversation, err := s.chatRepository.GetConversation(ctx, userID, conversationID)
 	if err != nil {
 		return dto.ConversationCreationDto{}, err
 	}
 	return dto.ConversationCreationDto{Conversation: conversation, Created: created}, nil
 }
 
-func (s *ChatService) ListConversations(userID uint) ([]dto.ConversationDto, error) {
-	return s.chatRepository.ListConversations(userID)
+func (s *ChatService) ListConversations(ctx context.Context, userID uint) ([]dto.ConversationDto, error) {
+	return s.chatRepository.ListConversations(ctx, userID)
 }
 
-func (s *ChatService) ListGroupMembers(userID uint, conversationID string) ([]dto.ConversationMemberDto, error) {
-	return s.chatRepository.ListGroupMembers(userID, conversationID)
+func (s *ChatService) ListGroupMembers(ctx context.Context, userID uint, conversationID string) ([]dto.ConversationMemberDto, error) {
+	return s.chatRepository.ListGroupMembers(ctx, userID, conversationID)
 }
 
-func (s *ChatService) ListMessages(userID uint, conversationID, beforeID string, limit int) ([]dto.MessageDto, error) {
+func (s *ChatService) ListMessages(ctx context.Context, userID uint, conversationID, beforeID string, limit int) ([]dto.MessageDto, error) {
 	if limit < 1 || limit > 100 {
 		return nil, constant.ErrChatInvalidRequest
 	}
-	return s.chatRepository.ListMessages(userID, conversationID, beforeID, limit)
+	return s.chatRepository.ListMessages(ctx, userID, conversationID, beforeID, limit)
 }
 
-func (s *ChatService) SendMessage(userID uint, conversationID string, req request.SendMessageRequest) (dto.MessageDto, error) {
+func (s *ChatService) SendMessage(ctx context.Context, userID uint, conversationID string, req request.SendMessageRequest) (dto.MessageDto, error) {
 	if req.Type != "text" {
 		return dto.MessageDto{}, constant.ErrChatInvalidRequest
 	}
@@ -162,7 +163,7 @@ func (s *ChatService) SendMessage(userID uint, conversationID string, req reques
 	}
 
 	// Conversation type is resolved from the database, never trusted from the client payload.
-	conversationType, err := s.chatRepository.ConversationType(userID, conversationID)
+	conversationType, err := s.chatRepository.ConversationType(ctx, userID, conversationID)
 	if err != nil {
 		return dto.MessageDto{}, err
 	}
@@ -187,7 +188,7 @@ func (s *ChatService) SendMessage(userID uint, conversationID string, req reques
 	if !s.sendLimiter.allow(userID) {
 		return dto.MessageDto{}, constant.ErrRateLimited
 	}
-	return s.chatRepository.SendMessage(userID, conversationID, req)
+	return s.chatRepository.SendMessage(ctx, userID, conversationID, req)
 }
 
 // canonicalBase64 rejects non-canonical input (missing padding, base64url
@@ -257,7 +258,7 @@ func ValidateGroupEncryptedMessage(req request.SendMessageRequest, hasBody bool)
 	return nil
 }
 
-func (s *ChatService) AckMessages(userID uint, conversationID string, req request.AckMessagesRequest) error {
+func (s *ChatService) AckMessages(ctx context.Context, userID uint, conversationID string, req request.AckMessagesRequest) error {
 	if len(req.IDs) == 0 {
 		return constant.ErrChatInvalidRequest
 	}
@@ -266,69 +267,69 @@ func (s *ChatService) AckMessages(userID uint, conversationID string, req reques
 			return constant.ErrChatInvalidRequest
 		}
 	}
-	return s.chatRepository.AckMessages(userID, conversationID, req)
+	return s.chatRepository.AckMessages(ctx, userID, conversationID, req)
 }
 
-func (s *ChatService) MarkRead(userID uint, conversationID string, req request.MarkReadRequest) (dto.ReadReceiptDto, error) {
-	return s.chatRepository.MarkRead(userID, conversationID, req)
+func (s *ChatService) MarkRead(ctx context.Context, userID uint, conversationID string, req request.MarkReadRequest) (dto.ReadReceiptDto, error) {
+	return s.chatRepository.MarkRead(ctx, userID, conversationID, req)
 }
 
-func (s *ChatService) MarkDelivered(userID uint, conversationID string, req request.MarkReadRequest) (dto.ReadReceiptDto, error) {
-	return s.chatRepository.MarkDelivered(userID, conversationID, req)
+func (s *ChatService) MarkDelivered(ctx context.Context, userID uint, conversationID string, req request.MarkReadRequest) (dto.ReadReceiptDto, error) {
+	return s.chatRepository.MarkDelivered(ctx, userID, conversationID, req)
 }
 
-func (s *ChatService) EditMessage(userID uint, messageID string, req request.EditMessageRequest) (dto.MessageDto, error) {
+func (s *ChatService) EditMessage(ctx context.Context, userID uint, messageID string, req request.EditMessageRequest) (dto.MessageDto, error) {
 	if strings.TrimSpace(req.Body) == "" {
 		return dto.MessageDto{}, constant.ErrChatInvalidRequest
 	}
-	return s.chatRepository.EditMessage(userID, messageID, req)
+	return s.chatRepository.EditMessage(ctx, userID, messageID, req)
 }
 
-func (s *ChatService) DeleteMessage(userID uint, messageID string) (dto.MessageDto, error) {
-	return s.chatRepository.DeleteMessage(userID, messageID)
+func (s *ChatService) DeleteMessage(ctx context.Context, userID uint, messageID string) (dto.MessageDto, error) {
+	return s.chatRepository.DeleteMessage(ctx, userID, messageID)
 }
 
-func (s *ChatService) InviteGroupMember(userID uint, conversationID string, req request.InviteGroupMemberRequest) (dto.GroupInvitationDto, error) {
+func (s *ChatService) InviteGroupMember(ctx context.Context, userID uint, conversationID string, req request.InviteGroupMemberRequest) (dto.GroupInvitationDto, error) {
 	if req.UserID == 0 || uint64(req.UserID) > math.MaxInt64 {
 		return dto.GroupInvitationDto{}, constant.ErrChatInvalidRequest
 	}
-	return s.chatRepository.InviteGroupMember(userID, conversationID, req)
+	return s.chatRepository.InviteGroupMember(ctx, userID, conversationID, req)
 }
 
-func (s *ChatService) ListGroupInvitations(userID uint) ([]dto.GroupInvitationDto, error) {
-	return s.chatRepository.ListGroupInvitations(userID)
+func (s *ChatService) ListGroupInvitations(ctx context.Context, userID uint) ([]dto.GroupInvitationDto, error) {
+	return s.chatRepository.ListGroupInvitations(ctx, userID)
 }
 
-func (s *ChatService) RespondToGroupInvitation(userID uint, invitationID string, accept bool) (dto.MembershipDto, error) {
+func (s *ChatService) RespondToGroupInvitation(ctx context.Context, userID uint, invitationID string, accept bool) (dto.MembershipDto, error) {
 	if !uuidPattern.MatchString(invitationID) {
 		return dto.MembershipDto{}, constant.ErrChatInvalidRequest
 	}
-	return s.chatRepository.RespondToGroupInvitation(userID, invitationID, accept)
+	return s.chatRepository.RespondToGroupInvitation(ctx, userID, invitationID, accept)
 }
 
-func (s *ChatService) RemoveMember(userID uint, conversationID string, memberID uint) (dto.MembershipDto, error) {
+func (s *ChatService) RemoveMember(ctx context.Context, userID uint, conversationID string, memberID uint) (dto.MembershipDto, error) {
 	if memberID == 0 || uint64(memberID) > math.MaxInt64 {
 		return dto.MembershipDto{}, constant.ErrChatInvalidRequest
 	}
-	return s.chatRepository.RemoveMember(userID, conversationID, memberID)
+	return s.chatRepository.RemoveMember(ctx, userID, conversationID, memberID)
 }
 
-func (s *ChatService) CallParticipants(userID uint, conversationID string) (string, []dto.ConversationMemberDto, error) {
+func (s *ChatService) CallParticipants(ctx context.Context, userID uint, conversationID string) (string, []dto.ConversationMemberDto, error) {
 	if !uuidPattern.MatchString(conversationID) {
 		return "", nil, constant.ErrChatInvalidRequest
 	}
-	return s.chatRepository.CallParticipants(userID, conversationID)
+	return s.chatRepository.CallParticipants(ctx, userID, conversationID)
 }
 
-func (s *ChatService) ActiveGroupConversationIDs(userID uint) ([]string, error) {
-	return s.chatRepository.ActiveGroupConversationIDs(userID)
+func (s *ChatService) ActiveGroupConversationIDs(ctx context.Context, userID uint) ([]string, error) {
+	return s.chatRepository.ActiveGroupConversationIDs(ctx, userID)
 }
 
-func (s *ChatService) ActiveMemberIDs(conversationID string) ([]uint, error) {
-	return s.chatRepository.ActiveMemberIDs(conversationID)
+func (s *ChatService) ActiveMemberIDs(ctx context.Context, conversationID string) ([]uint, error) {
+	return s.chatRepository.ActiveMemberIDs(ctx, conversationID)
 }
 
-func (s *ChatService) UploadGroupKeys(userID uint, conversationID string, req request.UploadGroupKeysRequest) error {
+func (s *ChatService) UploadGroupKeys(ctx context.Context, userID uint, conversationID string, req request.UploadGroupKeysRequest) error {
 	if !uuidPattern.MatchString(conversationID) || req.KeyVersion < 1 || len(req.Keys) == 0 {
 		return constant.ErrChatInvalidRequest
 	}
@@ -360,15 +361,15 @@ func (s *ChatService) UploadGroupKeys(userID uint, conversationID string, req re
 		}
 	}
 
-	return s.chatRepository.UploadGroupKeys(userID, conversationID, req)
+	return s.chatRepository.UploadGroupKeys(ctx, userID, conversationID, req)
 }
 
-func (s *ChatService) GetMyGroupKey(userID uint, conversationID string, keyVersion *int) (dto.ConversationGroupKeyDto, error) {
+func (s *ChatService) GetMyGroupKey(ctx context.Context, userID uint, conversationID string, keyVersion *int) (dto.ConversationGroupKeyDto, error) {
 	if !uuidPattern.MatchString(conversationID) {
 		return dto.ConversationGroupKeyDto{}, constant.ErrChatInvalidRequest
 	}
 	if keyVersion != nil && *keyVersion < 1 {
 		return dto.ConversationGroupKeyDto{}, constant.ErrChatInvalidRequest
 	}
-	return s.chatRepository.GetMyGroupKey(userID, conversationID, keyVersion)
+	return s.chatRepository.GetMyGroupKey(ctx, userID, conversationID, keyVersion)
 }

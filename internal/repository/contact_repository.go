@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"lechat-backend/internal/constant"
 	"lechat-backend/internal/database/dto"
 	"lechat-backend/internal/database/models"
@@ -16,9 +17,9 @@ func NewContactRepository(db *gorm.DB) *ContactRepository {
 	return &ContactRepository{db: db}
 }
 
-func (r *ContactRepository) RequestContactByPhone(userID uint, phone string) (uint, string, error) {
+func (r *ContactRepository) RequestContactByPhone(ctx context.Context, userID uint, phone string) (uint, string, error) {
 	var targetIDs []uint
-	if err := r.db.Model(&models.Users{}).Where("phone = ?", phone).Limit(2).Pluck("id", &targetIDs).Error; err != nil {
+	if err := r.db.WithContext(ctx).Model(&models.Users{}).Where("phone = ?", phone).Limit(2).Pluck("id", &targetIDs).Error; err != nil {
 		return 0, "", err
 	}
 	if len(targetIDs) == 0 {
@@ -35,7 +36,7 @@ func (r *ContactRepository) RequestContactByPhone(userID uint, phone string) (ui
 
 	low, high := orderedUsers(userID, targetID)
 	var outcome models.ContactRequestOutcome
-	err := r.db.Raw(`
+	err := r.db.WithContext(ctx).Raw(`
 		INSERT INTO contacts (user_low, user_high, requested_by)
 		SELECT ?, ?, ?
 		WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)
@@ -75,12 +76,12 @@ func (r *ContactRepository) RequestContactByPhone(userID uint, phone string) (ui
 	return targetID, outcome.Status, nil
 }
 
-func (r *ContactRepository) AcceptContact(userID, targetID uint) error {
+func (r *ContactRepository) AcceptContact(ctx context.Context, userID, targetID uint) error {
 	if userID == targetID || userID == 0 || targetID == 0 {
 		return constant.ErrChatInvalidRequest
 	}
 	low, high := orderedUsers(userID, targetID)
-	result := r.db.Exec(`
+	result := r.db.WithContext(ctx).Exec(`
 		UPDATE contacts
 		SET status = 'accepted',
 		    accepted_at = CURRENT_TIMESTAMP,
@@ -100,12 +101,12 @@ func (r *ContactRepository) AcceptContact(userID, targetID uint) error {
 	return nil
 }
 
-func (r *ContactRepository) RejectContact(userID, targetID uint) error {
+func (r *ContactRepository) RejectContact(ctx context.Context, userID, targetID uint) error {
 	if userID == targetID || userID == 0 || targetID == 0 {
 		return constant.ErrChatInvalidRequest
 	}
 	low, high := orderedUsers(userID, targetID)
-	result := r.db.Exec(`
+	result := r.db.WithContext(ctx).Exec(`
 		DELETE FROM contacts
 		WHERE user_low = ?
 		  AND user_high = ?
@@ -122,12 +123,12 @@ func (r *ContactRepository) RejectContact(userID, targetID uint) error {
 	return nil
 }
 
-func (r *ContactRepository) RemoveContact(userID, targetID uint) error {
+func (r *ContactRepository) RemoveContact(ctx context.Context, userID, targetID uint) error {
 	if userID == targetID || userID == 0 || targetID == 0 {
 		return constant.ErrChatInvalidRequest
 	}
 	low, high := orderedUsers(userID, targetID)
-	result := r.db.Exec(`
+	result := r.db.WithContext(ctx).Exec(`
 		DELETE FROM contacts
 		WHERE user_low = ?
 		  AND user_high = ?
@@ -142,9 +143,9 @@ func (r *ContactRepository) RemoveContact(userID, targetID uint) error {
 	return nil
 }
 
-func (r *ContactRepository) ListContacts(userID uint) ([]dto.ContactDto, error) {
+func (r *ContactRepository) ListContacts(ctx context.Context, userID uint) ([]dto.ContactDto, error) {
 	var contacts []dto.ContactDto
-	err := r.db.Raw(`
+	err := r.db.WithContext(ctx).Raw(`
 		SELECT
 			CASE WHEN contact.user_low = ? THEN contact.user_high ELSE contact.user_low END AS user_id,
 			users.username,
@@ -166,9 +167,9 @@ func (r *ContactRepository) ListContacts(userID uint) ([]dto.ContactDto, error) 
 	return contacts, err
 }
 
-func (r *ContactRepository) ListContactRequests(userID uint) ([]dto.ContactDto, error) {
+func (r *ContactRepository) ListContactRequests(ctx context.Context, userID uint) ([]dto.ContactDto, error) {
 	var requests []dto.ContactDto
-	err := r.db.Raw(`
+	err := r.db.WithContext(ctx).Raw(`
 		SELECT
 			CASE WHEN contact.user_low = ? THEN contact.user_high ELSE contact.user_low END AS user_id,
 			users.username,
@@ -198,10 +199,10 @@ func orderedUsers(first, second uint) (uint, uint) {
 	return second, first
 }
 
-func (r *ContactRepository) FindContactPublicKeys(targetId uint) (*dto.PublicKeyDto, error) {
+func (r *ContactRepository) FindContactPublicKeys(ctx context.Context, targetId uint) (*dto.PublicKeyDto, error) {
 	var publicKeyDto dto.PublicKeyDto
 
-	err := r.db.Raw(`
+	err := r.db.WithContext(ctx).Raw(`
 		SELECT users.public_key,
 		       COALESCE(users.public_key_updated_at, users.updated_at) AS updated_at
 		FROM contacts

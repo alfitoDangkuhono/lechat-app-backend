@@ -21,11 +21,11 @@ type avatarRepositoryStub struct {
 	updatedPath string
 }
 
-func (s *avatarRepositoryStub) FindProfile(uint) (dto.ProfileDto, error) {
+func (s *avatarRepositoryStub) FindProfile(context.Context, uint) (dto.ProfileDto, error) {
 	return s.profile, s.findErr
 }
 
-func (s *avatarRepositoryStub) UpdateAvatarURL(userID uint, avatarURL string) error {
+func (s *avatarRepositoryStub) UpdateAvatarURL(ctx context.Context, userID uint, avatarURL string) error {
 	s.updatedID = userID
 	s.updatedPath = avatarURL
 	return s.updateErr

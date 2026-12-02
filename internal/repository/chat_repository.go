@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"errors"
 	"math"
 
@@ -8,6 +9,7 @@ import (
 	"lechat-backend/internal/constant"
 	"lechat-backend/internal/database/dto"
 	"lechat-backend/internal/database/models"
+	"lechat-backend/internal/observability"
 	"lechat-backend/internal/request"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -92,10 +94,10 @@ func NewChatRepository(db *gorm.DB) *ChatRepository {
 
 // CreateConversation returns the conversation id and whether a new row was
 // created (false when an existing direct conversation was reopened).
-func (r *ChatRepository) CreateConversation(userID uint, req request.CreateConversationRequest, memberIDs []uint) (string, bool, error) {
+func (r *ChatRepository) CreateConversation(ctx context.Context, userID uint, req request.CreateConversationRequest, memberIDs []uint) (string, bool, error) {
 	var conversationID string
 	created := false
-	err := r.db.Transaction(func(tx *gorm.DB) error {
+	err := observability.Transaction(ctx, r.db, "chat.create_conversation", func(tx *gorm.DB) error {
 		var existingUsers int64
 		if err := tx.Model(&models.Users{}).Where("id IN ?", memberIDs).Count(&existingUsers).Error; err != nil {
 			return err
@@ -217,14 +219,14 @@ func directUserID(conversationType string, memberIDs []uint, index int) *uint {
 	return &memberIDs[index]
 }
 
-func (r *ChatRepository) ListConversations(userID uint) ([]dto.ConversationDto, error) {
-	return r.listConversations(userID, "")
+func (r *ChatRepository) ListConversations(ctx context.Context, userID uint) ([]dto.ConversationDto, error) {
+	return r.listConversations(ctx, userID, "")
 }
 
 // GetConversation returns one conversation in exactly the shape of a
 // GET /conversations item (preview fields + members), visible to userID.
-func (r *ChatRepository) GetConversation(userID uint, conversationID string) (dto.ConversationDto, error) {
-	conversations, err := r.listConversations(userID, conversationID)
+func (r *ChatRepository) GetConversation(ctx context.Context, userID uint, conversationID string) (dto.ConversationDto, error) {
+	conversations, err := r.listConversations(ctx, userID, conversationID)
 	if err != nil {
 		return dto.ConversationDto{}, err
 	}
@@ -236,7 +238,7 @@ func (r *ChatRepository) GetConversation(userID uint, conversationID string) (dt
 
 // listConversations lists the user's visible conversations; a non-empty
 // conversationID narrows the result to that conversation.
-func (r *ChatRepository) listConversations(userID uint, conversationID string) ([]dto.ConversationDto, error) {
+func (r *ChatRepository) listConversations(ctx context.Context, userID uint, conversationID string) ([]dto.ConversationDto, error) {
 	conversationFilter := ""
 	args := []interface{}{userID, userID, userID}
 	if conversationID != "" {
@@ -244,7 +246,7 @@ func (r *ChatRepository) listConversations(userID uint, conversationID string) (
 		args = append(args, conversationID)
 	}
 	var conversations []dto.ConversationDto
-	err := r.db.Raw(`
+	err := r.db.WithContext(ctx).Raw(`
 		SELECT
 			c.id,
 			c.type,
@@ -302,7 +304,7 @@ func (r *ChatRepository) listConversations(userID uint, conversationID string) (
 	}
 
 	var participants []models.ConversationParticipant
-	err = r.db.Table("conversations_members AS member").
+	err = r.db.WithContext(ctx).Table("conversations_members AS member").
 		Select("member.conversation_id, users.id AS user_id, users.username, COALESCE(users.first_name, '') AS first_name, COALESCE(users.last_name, '') AS last_name, member.role").
 		Joins("JOIN users ON users.id = member.user_id").
 		Where("member.conversation_id IN ? AND member.left_at IS NULL", conversationIDs).
@@ -331,13 +333,13 @@ func (r *ChatRepository) listConversations(userID uint, conversationID string) (
 	return conversations, err
 }
 
-func (r *ChatRepository) ListGroupMembers(userID uint, conversationID string) ([]dto.ConversationMemberDto, error) {
-	if _, err := activeGroupRole(r.db, userID, conversationID); err != nil {
+func (r *ChatRepository) ListGroupMembers(ctx context.Context, userID uint, conversationID string) ([]dto.ConversationMemberDto, error) {
+	if _, err := activeGroupRole(r.db.WithContext(ctx), userID, conversationID); err != nil {
 		return nil, err
 	}
 
 	members := make([]dto.ConversationMemberDto, 0)
-	err := r.db.Table("conversations_members AS member").
+	err := r.db.WithContext(ctx).Table("conversations_members AS member").
 		Select("users.id AS user_id, users.username, COALESCE(users.first_name, '') AS first_name, COALESCE(users.last_name, '') AS last_name, member.role").
 		Joins("JOIN users ON users.id = member.user_id").
 		Where("member.conversation_id = ? AND member.left_at IS NULL", conversationID).
@@ -349,14 +351,14 @@ func (r *ChatRepository) ListGroupMembers(userID uint, conversationID string) ([
 // CallParticipants returns the conversation type and its active members,
 // provided userID is an active member (and, for direct conversations, still an
 // accepted contact). Used to authorize and relay WebRTC call signaling.
-func (r *ChatRepository) CallParticipants(userID uint, conversationID string) (string, []dto.ConversationMemberDto, error) {
-	access, err := r.requireActiveMember(userID, conversationID)
+func (r *ChatRepository) CallParticipants(ctx context.Context, userID uint, conversationID string) (string, []dto.ConversationMemberDto, error) {
+	access, err := r.requireActiveMember(ctx, userID, conversationID)
 	if err != nil {
 		return "", nil, err
 	}
 
 	members := make([]dto.ConversationMemberDto, 0, 2)
-	err = r.db.Table("conversations_members AS member").
+	err = r.db.WithContext(ctx).Table("conversations_members AS member").
 		Select("users.id AS user_id, users.username, COALESCE(users.first_name, '') AS first_name, COALESCE(users.last_name, '') AS last_name, member.role").
 		Joins("JOIN users ON users.id = member.user_id").
 		Where("member.conversation_id = ? AND member.left_at IS NULL", conversationID).
@@ -366,9 +368,9 @@ func (r *ChatRepository) CallParticipants(userID uint, conversationID string) (s
 
 // ActiveGroupConversationIDs lists the group conversations userID is an
 // active member of.
-func (r *ChatRepository) ActiveGroupConversationIDs(userID uint) ([]string, error) {
+func (r *ChatRepository) ActiveGroupConversationIDs(ctx context.Context, userID uint) ([]string, error) {
 	ids := make([]string, 0)
-	err := r.db.Table("conversations_members AS member").
+	err := r.db.WithContext(ctx).Table("conversations_members AS member").
 		Select("member.conversation_id").
 		Joins("JOIN conversations AS conversation ON conversation.id = member.conversation_id").
 		Where("member.user_id = ? AND member.left_at IS NULL AND conversation.type = 'group'", userID).
@@ -376,18 +378,18 @@ func (r *ChatRepository) ActiveGroupConversationIDs(userID uint) ([]string, erro
 	return ids, err
 }
 
-func (r *ChatRepository) ListMessages(userID uint, conversationID, beforeID string, limit int) ([]dto.MessageDto, error) {
-	if _, err := r.requireActiveMember(userID, conversationID); err != nil {
+func (r *ChatRepository) ListMessages(ctx context.Context, userID uint, conversationID, beforeID string, limit int) ([]dto.MessageDto, error) {
+	if _, err := r.requireActiveMember(ctx, userID, conversationID); err != nil {
 		return nil, err
 	}
 
-	query := messageDTOQuery(r.db, userID).
+	query := messageDTOQuery(r.db.WithContext(ctx), userID).
 		Where("messages.conversation_id = ?", conversationID).
 		Order("messages.created_at DESC, messages.id DESC").
 		Limit(limit)
 	if beforeID != "" {
 		var cursorExists bool
-		err := r.db.Raw(`
+		err := r.db.WithContext(ctx).Raw(`
 			SELECT EXISTS (
 				SELECT 1 FROM messages WHERE id = ? AND conversation_id = ?
 			)
@@ -413,13 +415,13 @@ func (r *ChatRepository) ListMessages(userID uint, conversationID, beforeID stri
 	return messages, err
 }
 
-func (r *ChatRepository) SendMessage(userID uint, conversationID string, req request.SendMessageRequest) (dto.MessageDto, error) {
-	if _, err := r.requireActiveMember(userID, conversationID); err != nil {
+func (r *ChatRepository) SendMessage(ctx context.Context, userID uint, conversationID string, req request.SendMessageRequest) (dto.MessageDto, error) {
+	if _, err := r.requireActiveMember(ctx, userID, conversationID); err != nil {
 		return dto.MessageDto{}, err
 	}
 	if req.ReplyToMessageID != nil {
 		var replyTargetExists bool
-		if err := r.db.Raw(`
+		if err := r.db.WithContext(ctx).Raw(`
 			SELECT EXISTS (
 				SELECT 1
 				FROM messages
@@ -459,9 +461,9 @@ func (r *ChatRepository) SendMessage(userID uint, conversationID string, req req
 		message.Body = &body
 	}
 
-	if err := r.db.Table("messages").Create(&message).Error; err != nil {
+	if err := r.db.WithContext(ctx).Table("messages").Create(&message).Error; err != nil {
 		var existing dto.MessageDto
-		findErr := messageDTOQuery(r.db, userID).
+		findErr := messageDTOQuery(r.db.WithContext(ctx), userID).
 			Where("messages.sender_id = ? AND messages.client_message_id = ?", userID, req.ClientMessageID).
 			Take(&existing).Error
 		if findErr == nil {
@@ -476,7 +478,7 @@ func (r *ChatRepository) SendMessage(userID uint, conversationID string, req req
 	}
 
 	var created dto.MessageDto
-	if err := messageDTOQuery(r.db, userID).Where("messages.id = ?", message.ID).Take(&created).Error; err != nil {
+	if err := messageDTOQuery(r.db.WithContext(ctx), userID).Where("messages.id = ?", message.ID).Take(&created).Error; err != nil {
 		return dto.MessageDto{}, err
 	}
 	finalizeMessage(&created)
@@ -507,11 +509,11 @@ func sameOptionalInt(a, b *int) bool {
 	return *a == *b
 }
 
-func (r *ChatRepository) AckMessages(userID uint, conversationID string, req request.AckMessagesRequest) error {
-	if _, err := r.requireActiveMember(userID, conversationID); err != nil {
+func (r *ChatRepository) AckMessages(ctx context.Context, userID uint, conversationID string, req request.AckMessagesRequest) error {
+	if _, err := r.requireActiveMember(ctx, userID, conversationID); err != nil {
 		return err
 	}
-	result := r.db.Exec(`
+	result := r.db.WithContext(ctx).Exec(`
 		INSERT INTO messages_acks (message_id, user_id)
 		SELECT id, ?
 		FROM messages
@@ -524,8 +526,8 @@ func (r *ChatRepository) AckMessages(userID uint, conversationID string, req req
 	return result.Error
 }
 
-func (r *ChatRepository) ConversationType(userID uint, conversationID string) (string, error) {
-	access, err := r.requireActiveMember(userID, conversationID)
+func (r *ChatRepository) ConversationType(ctx context.Context, userID uint, conversationID string) (string, error) {
+	access, err := r.requireActiveMember(ctx, userID, conversationID)
 	if err != nil {
 		return "", err
 	}
@@ -539,13 +541,13 @@ func sameOptionalString(first, second *string) bool {
 	return *first == *second
 }
 
-func (r *ChatRepository) MarkRead(userID uint, conversationID string, req request.MarkReadRequest) (dto.ReadReceiptDto, error) {
-	if _, err := r.requireActiveMember(userID, conversationID); err != nil {
+func (r *ChatRepository) MarkRead(ctx context.Context, userID uint, conversationID string, req request.MarkReadRequest) (dto.ReadReceiptDto, error) {
+	if _, err := r.requireActiveMember(ctx, userID, conversationID); err != nil {
 		return dto.ReadReceiptDto{}, err
 	}
 
 	var targetExists bool
-	if err := r.db.Raw(`
+	if err := r.db.WithContext(ctx).Raw(`
 		SELECT EXISTS (
 			SELECT 1
 			FROM messages
@@ -559,7 +561,7 @@ func (r *ChatRepository) MarkRead(userID uint, conversationID string, req reques
 	}
 
 	var senderIDs []uint
-	if err := r.db.Raw(`
+	if err := r.db.WithContext(ctx).Raw(`
 		SELECT DISTINCT sender_id
 		FROM messages
 		WHERE conversation_id = ?
@@ -572,7 +574,7 @@ func (r *ChatRepository) MarkRead(userID uint, conversationID string, req reques
 		return dto.ReadReceiptDto{}, err
 	}
 
-	result := r.db.Exec(`
+	result := r.db.WithContext(ctx).Exec(`
 		INSERT INTO messages_receipts (message_id, user_id, delivered_at, read_at)
 		SELECT id, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 		FROM messages
@@ -599,13 +601,13 @@ func (r *ChatRepository) MarkRead(userID uint, conversationID string, req reques
 	}, nil
 }
 
-func (r *ChatRepository) MarkDelivered(userID uint, conversationID string, req request.MarkReadRequest) (dto.ReadReceiptDto, error) {
-	if _, err := r.requireActiveMember(userID, conversationID); err != nil {
+func (r *ChatRepository) MarkDelivered(ctx context.Context, userID uint, conversationID string, req request.MarkReadRequest) (dto.ReadReceiptDto, error) {
+	if _, err := r.requireActiveMember(ctx, userID, conversationID); err != nil {
 		return dto.ReadReceiptDto{}, err
 	}
 
 	var targetExists bool
-	if err := r.db.Raw(`
+	if err := r.db.WithContext(ctx).Raw(`
 		SELECT EXISTS (
 			SELECT 1
 			FROM messages
@@ -618,7 +620,7 @@ func (r *ChatRepository) MarkDelivered(userID uint, conversationID string, req r
 		return dto.ReadReceiptDto{}, gorm.ErrRecordNotFound
 	}
 
-	result := r.db.Exec(`
+	result := r.db.WithContext(ctx).Exec(`
 		INSERT INTO messages_receipts (message_id, user_id, delivered_at)
 		SELECT id, ?, CURRENT_TIMESTAMP
 		FROM messages
@@ -641,14 +643,14 @@ func (r *ChatRepository) MarkDelivered(userID uint, conversationID string, req r
 	}, nil
 }
 
-func (r *ChatRepository) EditMessage(userID uint, messageID string, req request.EditMessageRequest) (dto.MessageDto, error) {
-	if err := r.requireMessageAccess(userID, messageID); err != nil {
+func (r *ChatRepository) EditMessage(ctx context.Context, userID uint, messageID string, req request.EditMessageRequest) (dto.MessageDto, error) {
+	if err := r.requireMessageAccess(ctx, userID, messageID); err != nil {
 		return dto.MessageDto{}, err
 	}
-	if err := r.rejectEncryptedMutation(userID, messageID); err != nil {
+	if err := r.rejectEncryptedMutation(ctx, userID, messageID); err != nil {
 		return dto.MessageDto{}, err
 	}
-	result := r.db.Table("messages").
+	result := r.db.WithContext(ctx).Table("messages").
 		Where("id = ? AND sender_id = ? AND deleted_at IS NULL", messageID, userID).
 		Updates(map[string]interface{}{
 			"body":      req.Body,
@@ -658,20 +660,20 @@ func (r *ChatRepository) EditMessage(userID uint, messageID string, req request.
 		return dto.MessageDto{}, result.Error
 	}
 	if result.RowsAffected == 0 {
-		return dto.MessageDto{}, r.messageMutationError(userID, messageID)
+		return dto.MessageDto{}, r.messageMutationError(ctx, userID, messageID)
 	}
 
 	var message dto.MessageDto
-	err := messageDTOQuery(r.db, userID).Where("messages.id = ?", messageID).Take(&message).Error
+	err := messageDTOQuery(r.db.WithContext(ctx), userID).Where("messages.id = ?", messageID).Take(&message).Error
 	finalizeMessage(&message)
 	return message, err
 }
 
-func (r *ChatRepository) DeleteMessage(userID uint, messageID string) (dto.MessageDto, error) {
-	if err := r.requireMessageAccess(userID, messageID); err != nil {
+func (r *ChatRepository) DeleteMessage(ctx context.Context, userID uint, messageID string) (dto.MessageDto, error) {
+	if err := r.requireMessageAccess(ctx, userID, messageID); err != nil {
 		return dto.MessageDto{}, err
 	}
-	result := r.db.Table("messages").
+	result := r.db.WithContext(ctx).Table("messages").
 		Where("id = ? AND sender_id = ? AND deleted_at IS NULL", messageID, userID).
 		Updates(map[string]interface{}{
 			"body":               "",
@@ -685,18 +687,18 @@ func (r *ChatRepository) DeleteMessage(userID uint, messageID string) (dto.Messa
 		return dto.MessageDto{}, result.Error
 	}
 	if result.RowsAffected == 0 {
-		return dto.MessageDto{}, r.messageMutationError(userID, messageID)
+		return dto.MessageDto{}, r.messageMutationError(ctx, userID, messageID)
 	}
 
 	var message dto.MessageDto
-	err := messageDTOQuery(r.db, userID).Where("messages.id = ?", messageID).Take(&message).Error
+	err := messageDTOQuery(r.db.WithContext(ctx), userID).Where("messages.id = ?", messageID).Take(&message).Error
 	finalizeMessage(&message)
 	return message, err
 }
 
-func (r *ChatRepository) rejectEncryptedMutation(userID uint, messageID string) error {
+func (r *ChatRepository) rejectEncryptedMutation(ctx context.Context, userID uint, messageID string) error {
 	var state models.MessageMutationState
-	err := r.db.Table("messages").
+	err := r.db.WithContext(ctx).Table("messages").
 		Select("sender_id, encryption_version, deleted_at").
 		Where("id = ?", messageID).
 		Take(&state).Error
@@ -712,9 +714,9 @@ func (r *ChatRepository) rejectEncryptedMutation(userID uint, messageID string) 
 	return nil
 }
 
-func (r *ChatRepository) InviteGroupMember(userID uint, conversationID string, req request.InviteGroupMemberRequest) (dto.GroupInvitationDto, error) {
+func (r *ChatRepository) InviteGroupMember(ctx context.Context, userID uint, conversationID string, req request.InviteGroupMemberRequest) (dto.GroupInvitationDto, error) {
 	var invitation dto.GroupInvitationDto
-	err := r.db.Transaction(func(tx *gorm.DB) error {
+	err := observability.Transaction(ctx, r.db, "chat.invite_group_member", func(tx *gorm.DB) error {
 		role, err := activeGroupRole(tx, userID, conversationID)
 		if err != nil {
 			return err
@@ -786,9 +788,9 @@ func (r *ChatRepository) InviteGroupMember(userID uint, conversationID string, r
 	return invitation, err
 }
 
-func (r *ChatRepository) ListGroupInvitations(userID uint) ([]dto.GroupInvitationDto, error) {
+func (r *ChatRepository) ListGroupInvitations(ctx context.Context, userID uint) ([]dto.GroupInvitationDto, error) {
 	var invitations []dto.GroupInvitationDto
-	err := r.db.Table("group_invitations AS invitation").
+	err := r.db.WithContext(ctx).Table("group_invitations AS invitation").
 		Select(`
 			invitation.id,
 			invitation.conversation_id,
@@ -807,9 +809,9 @@ func (r *ChatRepository) ListGroupInvitations(userID uint) ([]dto.GroupInvitatio
 	return invitations, err
 }
 
-func (r *ChatRepository) RespondToGroupInvitation(userID uint, invitationID string, accept bool) (dto.MembershipDto, error) {
+func (r *ChatRepository) RespondToGroupInvitation(ctx context.Context, userID uint, invitationID string, accept bool) (dto.MembershipDto, error) {
 	var result dto.MembershipDto
-	err := r.db.Transaction(func(tx *gorm.DB) error {
+	err := observability.Transaction(ctx, r.db, "chat.respond_group_invitation", func(tx *gorm.DB) error {
 		var invitation models.GroupInvitationReference
 		err := tx.Raw(`
 			SELECT id, conversation_id, inviter_id, invitee_id
@@ -894,8 +896,8 @@ func (r *ChatRepository) RespondToGroupInvitation(userID uint, invitationID stri
 	return result, nil
 }
 
-func (r *ChatRepository) RemoveMember(userID uint, conversationID string, memberID uint) (dto.MembershipDto, error) {
-	err := r.db.Transaction(func(tx *gorm.DB) error {
+func (r *ChatRepository) RemoveMember(ctx context.Context, userID uint, conversationID string, memberID uint) (dto.MembershipDto, error) {
+	err := observability.Transaction(ctx, r.db, "chat.remove_member", func(tx *gorm.DB) error {
 		actorRole, err := activeGroupRole(tx, userID, conversationID)
 		if err != nil {
 			return err
@@ -955,9 +957,9 @@ func activeGroupRole(tx *gorm.DB, userID uint, conversationID string) (string, e
 	return result.Role, nil
 }
 
-func (r *ChatRepository) messageMutationError(userID uint, messageID string) error {
+func (r *ChatRepository) messageMutationError(ctx context.Context, userID uint, messageID string) error {
 	var message models.MessageMutationState
-	err := r.db.Table("messages").
+	err := r.db.WithContext(ctx).Table("messages").
 		Select("sender_id, deleted_at").
 		Where("id = ?", messageID).
 		Take(&message).Error
@@ -973,22 +975,22 @@ func (r *ChatRepository) messageMutationError(userID uint, messageID string) err
 	return gorm.ErrRecordNotFound
 }
 
-func (r *ChatRepository) requireMessageAccess(userID uint, messageID string) error {
+func (r *ChatRepository) requireMessageAccess(ctx context.Context, userID uint, messageID string) error {
 	var message models.MessageConversationReference
-	err := r.db.Table("messages").
+	err := r.db.WithContext(ctx).Table("messages").
 		Select("conversation_id").
 		Where("id = ?", messageID).
 		Take(&message).Error
 	if err != nil {
 		return err
 	}
-	_, err = r.requireActiveMember(userID, message.ConversationID)
+	_, err = r.requireActiveMember(ctx, userID, message.ConversationID)
 	return err
 }
 
-func (r *ChatRepository) requireActiveMember(userID uint, conversationID string) (*models.ConversationAccess, error) {
+func (r *ChatRepository) requireActiveMember(ctx context.Context, userID uint, conversationID string) (*models.ConversationAccess, error) {
 	var membership models.ConversationAccess
-	err := r.db.Table("conversations_members AS member").
+	err := r.db.WithContext(ctx).Table("conversations_members AS member").
 		Select(`
 			conversation.type,
 			CASE
@@ -1017,9 +1019,9 @@ func (r *ChatRepository) requireActiveMember(userID uint, conversationID string)
 	return &membership, nil
 }
 
-func (r *ChatRepository) ActiveMemberIDs(conversationID string) ([]uint, error) {
+func (r *ChatRepository) ActiveMemberIDs(ctx context.Context, conversationID string) ([]uint, error) {
 	var memberIDs []uint
-	err := r.db.Table("conversations_members AS member").
+	err := r.db.WithContext(ctx).Table("conversations_members AS member").
 		Select("member.user_id").
 		Joins("JOIN conversations AS conversation ON conversation.id = member.conversation_id").
 		Where(`
@@ -1039,8 +1041,8 @@ func (r *ChatRepository) ActiveMemberIDs(conversationID string) ([]uint, error) 
 	return memberIDs, err
 }
 
-func (r *ChatRepository) UploadGroupKeys(userID uint, conversationID string, req request.UploadGroupKeysRequest) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+func (r *ChatRepository) UploadGroupKeys(ctx context.Context, userID uint, conversationID string, req request.UploadGroupKeysRequest) error {
+	return observability.Transaction(ctx, r.db, "chat.upload_group_keys", func(tx *gorm.DB) error {
 		var conv models.ConversationRole
 		err := tx.Table("conversations").Select("type").Where("id = ?", conversationID).Take(&conv).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1122,9 +1124,9 @@ func (r *ChatRepository) UploadGroupKeys(userID uint, conversationID string, req
 	})
 }
 
-func (r *ChatRepository) GetMyGroupKey(userID uint, conversationID string, keyVersion *int) (dto.ConversationGroupKeyDto, error) {
+func (r *ChatRepository) GetMyGroupKey(ctx context.Context, userID uint, conversationID string, keyVersion *int) (dto.ConversationGroupKeyDto, error) {
 	var conv models.ConversationRole
-	err := r.db.Table("conversations").Select("type").Where("id = ?", conversationID).Take(&conv).Error
+	err := r.db.WithContext(ctx).Table("conversations").Select("type").Where("id = ?", conversationID).Take(&conv).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return dto.ConversationGroupKeyDto{}, gorm.ErrRecordNotFound
 	}
@@ -1136,7 +1138,7 @@ func (r *ChatRepository) GetMyGroupKey(userID uint, conversationID string, keyVe
 	}
 
 	var memberRole string
-	err = r.db.Table("conversations_members").
+	err = r.db.WithContext(ctx).Table("conversations_members").
 		Select("role").
 		Where("conversation_id = ? AND user_id = ? AND left_at IS NULL", conversationID, userID).
 		Take(&memberRole).Error
@@ -1147,7 +1149,7 @@ func (r *ChatRepository) GetMyGroupKey(userID uint, conversationID string, keyVe
 		return dto.ConversationGroupKeyDto{}, err
 	}
 
-	query := r.db.Table("conversation_group_keys AS k").
+	query := r.db.WithContext(ctx).Table("conversation_group_keys AS k").
 		Select(`
 			k.conversation_id,
 			k.key_version,

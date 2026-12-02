@@ -42,6 +42,7 @@ S3_BUCKET=lechat
 OTEL_SERVICE_NAME=lechat-backend
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 DB_SLOW_QUERY_THRESHOLD=200ms
+HTTP_SLOW_REQUEST_THRESHOLD=1s
 ```
 
 `EXPIRE_TOKEN` adalah masa berlaku access token dalam detik, sedangkan `EXPIRE_REFRESH_TOKEN` dalam jam. Atur secret JWT yang unik dan kuat di environment; jangan gunakan default untuk deployment.
@@ -50,9 +51,11 @@ DB_SLOW_QUERY_THRESHOLD=200ms
 
 Aplikasi mengirim traces dan metrics menggunakan OTLP over HTTP. Jalankan OpenTelemetry Collector atau backend yang menerima OTLP pada endpoint yang dikonfigurasi. `OTEL_EXPORTER_OTLP_ENDPOINT` default ke `http://localhost:4318`; `OTEL_SERVICE_NAME` default ke `lechat-backend`. Ikuti format OTLP HTTP exporter untuk konfigurasi autentikasi/headers bila diperlukan. Jika Collector tidak tersedia, telemetry tidak akan tersimpan dan exporter dapat mencatat error.
 
-Instrumentasi mencakup trace request Gin dan operasi GORM (query, create, update, delete, row, dan raw), metrik jumlah/durasi/status HTTP, durasi/jumlah/error operasi database, slow query, serta penggunaan dan waktu tunggu connection pool. Atribut metrik menggunakan route, jenis operasi, dan tabel; SQL beserta nilai parameter tidak ditambahkan ke span atau metrik.
+Instrumentasi mencakup trace request HTTP dan frame WebSocket, query dan transaksi database (tersambung ke request lewat `context`), metrik HTTP, database, connection pool, realtime/panggilan, serta runtime Go. Setiap response membawa header `X-Trace-Id`, dan access log mencatat `trace_id` per request. Span database memuat SQL berparameter (`$1`, `$2`, …); nilai parameter tidak pernah ikut ke span, metrik, maupun log.
 
-`DB_SLOW_QUERY_THRESHOLD` mengatur ambang slow query untuk log GORM dan metrik OpenTelemetry, dengan default `200ms`. Setel sebagai durasi Go, misalnya `500ms` atau `1s`.
+`DB_SLOW_QUERY_THRESHOLD` (default `200ms`) dan `HTTP_SLOW_REQUEST_THRESHOLD` (default `1s`) mengatur ambang query/request lambat. Setel sebagai durasi Go, misalnya `500ms` atau `1s`. Setel `OTEL_SDK_DISABLED=true` untuk menjalankan aplikasi tanpa collector.
+
+Katalog metric, struktur trace, format log, contoh query, dan aturan untuk developer (meneruskan `context`, transaksi, error internal) ada di [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md).
 
 Foto profil menggunakan presigned URL S3/MinIO. `S3_ENDPOINT_URL` harus berupa endpoint HTTP/HTTPS; konfigurasi default menggunakan path-style untuk layanan S3-compatible lokal. Simpan bucket sebagai private dan atur CORS bucket agar origin frontend dapat melakukan `PUT`/`GET` dengan header `Content-Type`. Ikuti kontrak dan urutan upload di [docs/API.md](./docs/API.md) dan contoh React di [docs/REACT_INTEGRATION.md](./docs/REACT_INTEGRATION.md).
 

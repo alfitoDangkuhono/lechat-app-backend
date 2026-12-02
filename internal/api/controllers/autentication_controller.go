@@ -42,7 +42,7 @@ func (c *AuthenticationController) Register(ctx *gin.Context) {
 		return
 	}
 
-	createdUser, err := c.iauthentication.Registration(request)
+	createdUser, err := c.iauthentication.Registration(ctx.Request.Context(), request)
 	if err != nil {
 		utils.ErrorResponse(ctx, 500, constant.ErrInternalServer, nil)
 		return
@@ -75,7 +75,7 @@ func (c *AuthenticationController) Login(ctx *gin.Context) {
 		return
 	}
 
-	login, err := c.iauthentication.CredentialLogin(req.Email, req.Password)
+	login, err := c.iauthentication.CredentialLogin(ctx.Request.Context(), req.Email, req.Password)
 	if err != nil {
 		// Unknown email and wrong password share one status and message so
 		// the endpoint cannot be used to enumerate accounts.
@@ -123,7 +123,7 @@ func (c *AuthenticationController) Refresh(ctx *gin.Context) {
 		utils.ErrorResponse(ctx, http.StatusInternalServerError, constant.ErrFailedCreateToken, nil)
 		return
 	}
-	if err := c.ijwt.RevokeToken(claims.ID, claims.ExpiresAt.Time); err != nil {
+	if err := c.ijwt.RevokeToken(ctx.Request.Context(), claims.ID, claims.ExpiresAt.Time); err != nil {
 		utils.ErrorResponse(ctx, http.StatusInternalServerError, constant.ErrInternalServer, nil)
 		return
 	}
@@ -142,7 +142,7 @@ func (c *AuthenticationController) Logout(ctx *gin.Context) {
 		return
 	}
 
-	if err := c.ijwt.RevokeToken(claims.ID, claims.ExpiresAt.Time); err != nil {
+	if err := c.ijwt.RevokeToken(ctx.Request.Context(), claims.ID, claims.ExpiresAt.Time); err != nil {
 		utils.ErrorResponse(ctx, 500, constant.ErrInternalServer, nil)
 		return
 	}
@@ -160,7 +160,7 @@ func (c *AuthenticationController) Profile(ctx *gin.Context) {
 		return
 	}
 
-	profile, err := c.iauthentication.GetProfile(claims.UserId)
+	profile, err := c.iauthentication.GetProfile(ctx.Request.Context(), claims.UserId)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			utils.ErrorResponse(ctx, http.StatusNotFound, constant.ErrNotFoundData, nil)
@@ -220,7 +220,7 @@ func (c *AuthenticationController) UpdateProfile(ctx *gin.Context) {
 		return
 	}
 
-	profile, err := c.iauthentication.UpdateProfile(claims.UserId, req)
+	profile, err := c.iauthentication.UpdateProfile(ctx.Request.Context(), claims.UserId, req)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			utils.ErrorResponse(ctx, http.StatusNotFound, constant.ErrNotFoundData, nil)
@@ -249,7 +249,7 @@ func (c *AuthenticationController) UpdatePublicKeys(ctx *gin.Context) {
 		return
 	}
 
-	publicKeys, err := c.iauthentication.UpdatePublicKeys(claims.UserId, req)
+	publicKeys, err := c.iauthentication.UpdatePublicKeys(ctx.Request.Context(), claims.UserId, req)
 	if err != nil {
 		if errors.Is(err, constant.ErrInvalidPublicKey) {
 			utils.ErrorResponse(ctx, http.StatusBadRequest, constant.ErrInvalidPublicKey, nil)
@@ -274,7 +274,7 @@ func (c *AuthenticationController) GetUserPublicKey(ctx *gin.Context) {
 		return
 	}
 
-	publicKey, err := c.iauthentication.GetUserPublicKey(uint(targetID))
+	publicKey, err := c.iauthentication.GetUserPublicKey(ctx.Request.Context(), uint(targetID))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			utils.ErrorResponse(ctx, http.StatusNotFound, constant.ErrNotFoundData, nil)

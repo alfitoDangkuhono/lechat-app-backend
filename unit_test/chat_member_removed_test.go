@@ -1,6 +1,7 @@
 package controllers_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
@@ -25,14 +26,14 @@ type memberRemovalChatStub struct {
 	remaining []uint
 }
 
-func (s *memberRemovalChatStub) RemoveMember(_ uint, conversationID string, memberID uint) (dto.MembershipDto, error) {
+func (s *memberRemovalChatStub) RemoveMember(ctx context.Context, _ uint, conversationID string, memberID uint) (dto.MembershipDto, error) {
 	if s.removeErr != nil {
 		return dto.MembershipDto{}, s.removeErr
 	}
 	return dto.MembershipDto{ConversationID: conversationID, UserID: memberID, Status: "left"}, nil
 }
 
-func (s *memberRemovalChatStub) ActiveMemberIDs(string) ([]uint, error) {
+func (s *memberRemovalChatStub) ActiveMemberIDs(context.Context, string) ([]uint, error) {
 	return s.remaining, nil
 }
 
