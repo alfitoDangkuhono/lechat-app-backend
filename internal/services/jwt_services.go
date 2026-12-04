@@ -20,25 +20,29 @@ type jwtService struct {
 	secret          string
 	issuer          string
 	revocationStore IJWtInterface.ITokenRevocationStore
+	sessions        IJWtInterface.ISessionValidator
 }
 
-func NewJwtService(revocationStore IJWtInterface.ITokenRevocationStore) IJWtInterface.IJwtInterface {
+func NewJwtService(revocationStore IJWtInterface.ITokenRevocationStore, sessions IJWtInterface.ISessionValidator) IJWtInterface.IJwtInterface {
 	return &jwtService{
 		secret:          config.LoadConfig().SECURITY_CONFIG.JwtSecret,
 		issuer:          config.LoadConfig().SECURITY_CONFIG.IssuerSecretJwt,
 		revocationStore: revocationStore,
+		sessions:        sessions,
 	}
 }
 
-func (s *jwtService) GenerateToken(idUser uint, userName string, email string, isRefreshToken bool) (string, error) {
+func (s *jwtService) GenerateToken(subject models.TokenSubject, isRefreshToken bool) (string, error) {
+	security := config.LoadConfig().SECURITY_CONFIG
 
 	var timeExpire time.Duration
-
-	switch isRefreshToken {
-	case true:
-		timeExpire = time.Hour * config.LoadConfig().SECURITY_CONFIG.ExpireRefreshToken
+	switch {
+	case isRefreshToken && subject.SessionKind == models.SessionKindLinked:
+		timeExpire = time.Hour * security.ExpireRefreshTokenLinked
+	case isRefreshToken:
+		timeExpire = time.Hour * security.ExpireRefreshToken
 	default:
-		timeExpire = time.Second * config.LoadConfig().SECURITY_CONFIG.ExpireToken
+		timeExpire = time.Second * security.ExpireToken
 	}
 
 	tokenIDBytes := make([]byte, 16)
@@ -47,10 +51,12 @@ func (s *jwtService) GenerateToken(idUser uint, userName string, email string, i
 	}
 
 	claims := &models.JwtClaims{
-		UserId:    idUser,
-		Username:  userName,
-		Email:     email,
-		TokenType: models.TokenTypeAccess,
+		UserId:      subject.UserID,
+		Username:    subject.Username,
+		Email:       subject.Email,
+		TokenType:   models.TokenTypeAccess,
+		SessionId:   subject.SessionID,
+		SessionKind: subject.SessionKind,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        hex.EncodeToString(tokenIDBytes),
 			Issuer:    s.issuer,
@@ -92,6 +98,18 @@ func (s *jwtService) ValidateToken(ctx context.Context, tokenString string) (*mo
 	}
 	if revoked {
 		return nil, constant.ErrTokenRevoked
+	}
+	// Tokens issued before sessions existed carry no sid; they stay valid
+	// until they expire and are treated as a primary session.
+	if claims.SessionId != "" {
+		active, err := s.sessions.IsSessionActive(ctx, claims.SessionId, claims.UserId)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", constant.ErrTokenRevocationDB, err)
+		}
+		if !active {
+			return nil, constant.ErrSessionRevoked
+		}
+		s.sessions.MarkSessionSeen(claims.SessionId)
 	}
 	return claims, nil
 }

@@ -108,6 +108,82 @@ type jwtStub struct {
 	revokedID    string
 	revokedAt    time.Time
 	revoked      bool
+	subjects     []models.TokenSubject
+}
+
+type sessionServiceStub struct {
+	calls   int
+	userID  uint
+	kind    string
+	device  dto.SessionDevice
+	session models.UserSession
+	err     error
+
+	revokeCalls         int
+	revokeUserID        uint
+	revokeSessionID     string
+	revokeIncludeLinked bool
+	revokeReason        string
+	revokeResult        []models.UserSession
+	revokeErr           error
+
+	devices           []models.UserSession
+	devicesErr        error
+	listUserID        uint
+	removeCalls       int
+	removeLinkedCalls int
+	removeUserID      uint
+	removeSessionID   string
+	removeErr         error
+	removeLinkedCount int
+}
+
+func (s *sessionServiceStub) Revoke(ctx context.Context, userID uint, sessionID string, includeLinked bool, reason string) ([]models.UserSession, error) {
+	s.revokeCalls++
+	s.revokeUserID = userID
+	s.revokeSessionID = sessionID
+	s.revokeIncludeLinked = includeLinked
+	s.revokeReason = reason
+	if s.revokeErr != nil {
+		return nil, s.revokeErr
+	}
+	return s.revokeResult, nil
+}
+
+func (s *sessionServiceStub) AfterRevoke(userID uint, reason string, sessions []models.UserSession) {}
+
+func (s *sessionServiceStub) ListDevices(ctx context.Context, userID uint) ([]models.UserSession, error) {
+	s.listUserID = userID
+	return s.devices, s.devicesErr
+}
+
+func (s *sessionServiceStub) RemoveDevice(ctx context.Context, userID uint, sessionID string) error {
+	s.removeCalls++
+	s.removeUserID, s.removeSessionID = userID, sessionID
+	return s.removeErr
+}
+
+func (s *sessionServiceStub) RemoveLinkedDevices(ctx context.Context, userID uint) (int, error) {
+	s.removeLinkedCalls++
+	s.removeUserID = userID
+	return s.removeLinkedCount, s.removeErr
+}
+
+func (s *sessionServiceStub) Start(ctx context.Context, userID uint, kind string, device dto.SessionDevice) (models.UserSession, error) {
+	s.calls++
+	s.userID = userID
+	s.kind = kind
+	s.device = device
+	if s.err != nil {
+		return models.UserSession{}, s.err
+	}
+	session := s.session
+	if session.ID == "" {
+		session.ID = "session-1"
+	}
+	session.UserID = userID
+	session.Kind = kind
+	return session, nil
 }
 
 type tokenRevocationStoreStub struct {
@@ -130,11 +206,12 @@ func (s *tokenRevocationStoreStub) IsRevoked(ctx context.Context, tokenID string
 	return s.revoked[tokenID], nil
 }
 
-func (s *jwtStub) GenerateToken(userID uint, username string, email string, isRefreshToken bool) (string, error) {
+func (s *jwtStub) GenerateToken(subject models.TokenSubject, isRefreshToken bool) (string, error) {
 	s.calls++
-	s.userID = userID
-	s.username = username
-	s.email = email
+	s.subjects = append(s.subjects, subject)
+	s.userID = subject.UserID
+	s.username = subject.Username
+	s.email = subject.Email
 	s.refreshFlag = isRefreshToken
 	if s.err != nil {
 		return "", s.err
@@ -174,7 +251,7 @@ func (s *jwtStub) RevokeToken(ctx context.Context, tokenID string, expiresAt tim
 func registerRequest(body string, auth *authenticationStub, jwt *jwtStub) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt), jwt)
+	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt, &sessionServiceStub{}), jwt)
 
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/registers", bytes.NewBufferString(body)))
@@ -184,7 +261,7 @@ func registerRequest(body string, auth *authenticationStub, jwt *jwtStub) *httpt
 func loginRequest(body string, auth *authenticationStub, jwt *jwtStub) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt), jwt)
+	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt, &sessionServiceStub{}), jwt)
 
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", bytes.NewBufferString(body)))
@@ -194,7 +271,7 @@ func loginRequest(body string, auth *authenticationStub, jwt *jwtStub) *httptest
 func refreshRequest(auth *authenticationStub, jwt *jwtStub, authorization string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt), jwt)
+	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt, &sessionServiceStub{}), jwt)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/refresh", nil)
@@ -208,7 +285,7 @@ func refreshRequest(auth *authenticationStub, jwt *jwtStub, authorization string
 func logoutRequest(auth *authenticationStub, jwt *jwtStub, authorization string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt), jwt)
+	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt, &sessionServiceStub{}), jwt)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodDelete, "/api/v1/sessions", nil)
@@ -222,7 +299,7 @@ func logoutRequest(auth *authenticationStub, jwt *jwtStub, authorization string)
 func profileRequest(auth *authenticationStub, jwt *jwtStub, authorization string, avatarServices ...interfaces.IAvatarService) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt, avatarServices...), jwt)
+	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt, &sessionServiceStub{}, avatarServices...), jwt)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/profile", nil)
@@ -236,7 +313,7 @@ func profileRequest(auth *authenticationStub, jwt *jwtStub, authorization string
 func updatePublicKeyRequest(body string, auth *authenticationStub, jwt *jwtStub, authorization string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt), jwt)
+	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt, &sessionServiceStub{}), jwt)
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/keys/me", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application.json")
@@ -250,7 +327,7 @@ func updatePublicKeyRequest(body string, auth *authenticationStub, jwt *jwtStub,
 func updateProfileRequest(body string, auth *authenticationStub, jwt *jwtStub, authorization string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt), jwt)
+	routes.Routes(router, controllers.NewAuthenticationController(auth, jwt, &sessionServiceStub{}), jwt)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/profile", bytes.NewBufferString(body))
@@ -265,7 +342,7 @@ func updateProfileRequest(body string, auth *authenticationStub, jwt *jwtStub, a
 func checkSessionRequest(jwt *jwtStub, authorization string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	routes.Routes(router, controllers.NewAuthenticationController(&authenticationStub{}, jwt), jwt)
+	routes.Routes(router, controllers.NewAuthenticationController(&authenticationStub{}, jwt, &sessionServiceStub{}), jwt)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/check-session", nil)
@@ -1073,9 +1150,9 @@ func TestCheckSessionRequiresValidAccessToken(t *testing.T) {
 
 func TestJWTServiceRejectsRevokedToken(t *testing.T) {
 	store := &tokenRevocationStoreStub{revoked: make(map[string]bool)}
-	jwtService := services.NewJwtService(store)
+	jwtService := services.NewJwtService(store, &sessionValidatorStub{})
 
-	token, err := jwtService.GenerateToken(42, "jane", "jane@example.com", false)
+	token, err := jwtService.GenerateToken(models.TokenSubject{UserID: 42, Username: "jane", Email: "jane@example.com"}, false)
 	if err != nil {
 		t.Fatalf("generate token: %v", err)
 	}
@@ -1098,9 +1175,9 @@ func TestJWTServiceRejectsRevokedToken(t *testing.T) {
 
 func TestJWTServiceFailsValidationWhenRevocationStoreIsUnavailable(t *testing.T) {
 	store := &tokenRevocationStoreStub{revoked: make(map[string]bool)}
-	jwtService := services.NewJwtService(store)
+	jwtService := services.NewJwtService(store, &sessionValidatorStub{})
 
-	token, err := jwtService.GenerateToken(42, "jane", "jane@example.com", false)
+	token, err := jwtService.GenerateToken(models.TokenSubject{UserID: 42, Username: "jane", Email: "jane@example.com"}, false)
 	if err != nil {
 		t.Fatalf("generate token: %v", err)
 	}
@@ -1113,7 +1190,7 @@ func TestJWTServiceFailsValidationWhenRevocationStoreIsUnavailable(t *testing.T)
 
 func TestJWTServiceCanRevokeLegacyTokenWithoutID(t *testing.T) {
 	store := &tokenRevocationStoreStub{revoked: make(map[string]bool)}
-	jwtService := services.NewJwtService(store)
+	jwtService := services.NewJwtService(store, &sessionValidatorStub{})
 	expiresAt := time.Now().Add(time.Hour)
 	legacyToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, &models.JwtClaims{
 		RegisteredClaims: jwt.RegisteredClaims{

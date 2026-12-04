@@ -3,6 +3,7 @@ package routes
 import (
 	"lechat-backend/internal/api/controllers"
 	"lechat-backend/internal/api/middleware"
+	"lechat-backend/internal/constant"
 	"lechat-backend/internal/interfaces"
 
 	"github.com/gin-gonic/gin"
@@ -21,7 +22,8 @@ func Routes(router *gin.Engine, authenticationController *controllers.Authentica
 	authenticated.GET("/sessions/check-session", authenticationController.CheckSession)
 	authenticated.GET("/profile", authenticationController.Profile)
 	authenticated.POST("/profile", authenticationController.UpdateProfile)
-	authenticated.PUT("/keys/me", authenticationController.UpdatePublicKeys)
+	// The identity key is the phone's; a linked browser only holds a copy.
+	authenticated.PUT("/keys/me", middleware.RequirePrimarySession(constant.ErrLinkedCannotChangeKey), authenticationController.UpdatePublicKeys)
 	authenticated.GET("/users/:user_id/key", authenticationController.GetUserPublicKey)
 	if len(chatControllers) > 0 && chatControllers[0] != nil {
 		chatController := chatControllers[0]

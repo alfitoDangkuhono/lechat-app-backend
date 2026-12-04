@@ -9,6 +9,7 @@ import (
 	"lechat-backend/internal/request"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AuthenticationRepository struct {
@@ -84,44 +85,97 @@ func (r *AuthenticationRepository) UpdateProfile(ctx context.Context, UserId uin
 	return profile, err
 }
 
-func (r *AuthenticationRepository) UpdatePublicKeys(ctx context.Context, userId uint, req request.UpdatePublicKeysRequest) (dto.PublicKeyDto, error) {
-	var current dto.PublicKeyDto
-	err := r.db.WithContext(ctx).Model(&models.Users{}).
-		Select("public_key", "COALESCE(public_key_updated_at, updated_at) AS updated_at").
-		Where("id = ?", userId).
-		Take(&current).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return dto.PublicKeyDto{}, constant.ErrNotRecordUpdate
-	}
+// PublicKeyUpdate is the outcome of UpdatePublicKeys.
+type PublicKeyUpdate struct {
+	Key dto.PublicKeyDto
+	// Replaced is true when an existing identity key was replaced by a
+	// different one (not on a first publish, not on a re-upload).
+	Replaced bool
+	// RevokedSessions are the linked sessions revoked because the key was
+	// replaced; the caller must finish their revocation after commit.
+	RevokedSessions []models.UserSession
+	// ExpiredLinks counts approved device links expired because their
+	// bundle carries the old key.
+	ExpiredLinks int64
+}
+
+// UpdatePublicKeys stores the account's identity public key. Re-uploading
+// the current key changes nothing. Replacing an existing key, in the same
+// transaction, revokes every linked session (reason identity_changed: they
+// hold the old private key) and expires approved device links (their bundle
+// carries the old key, and is dropped).
+//
+// The users row is locked first. Device-link approve and consume lock the
+// same row before the link, so the two cannot deadlock, and a consume
+// waiting on this transaction finds its link expired.
+func (r *AuthenticationRepository) UpdatePublicKeys(ctx context.Context, userId uint, req request.UpdatePublicKeysRequest) (PublicKeyUpdate, error) {
+	var update PublicKeyUpdate
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current struct{ PublicKey *string }
+		err := tx.Model(&models.Users{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("public_key").Where("id = ?", userId).Take(&current).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return constant.ErrNotRecordUpdate
+		}
+		if err != nil {
+			return err
+		}
+
+		// No-op when the key is unchanged: key.updated_at must only move when
+		// the public key actually changes, never because of a re-upload.
+		if current.PublicKey != nil && *current.PublicKey == req.PublicKey {
+			update.Key, err = findPublicKey(tx, userId)
+			return err
+		}
+
+		result := tx.Model(&models.Users{}).
+			Where("id = ?", userId).
+			Updates(map[string]interface{}{
+				"public_key":            req.PublicKey,
+				"public_key_updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return constant.ErrNotRecordUpdate
+		}
+
+		if current.PublicKey != nil {
+			update.Replaced = true
+			if update.RevokedSessions, err = revokeSessions(tx, userId, "", true, models.SessionRevokedIdentityChanged); err != nil {
+				return err
+			}
+			expired := tx.Exec(`
+				UPDATE device_links
+				   SET status = 'expired',
+				       bundle_ciphertext = NULL,
+				       bundle_iv = NULL,
+				       phone_ephemeral_public_key = NULL
+				 WHERE user_id = ? AND status = 'approved'`, userId)
+			if expired.Error != nil {
+				return expired.Error
+			}
+			update.ExpiredLinks = expired.RowsAffected
+		}
+
+		update.Key, err = findPublicKey(tx, userId)
+		return err
+	})
 	if err != nil {
-		return dto.PublicKeyDto{}, err
+		return PublicKeyUpdate{}, err
 	}
-
-	// No-op when the key is unchanged: key.updated_at must only move when the
-	// public key actually changes, never because of a re-upload.
-	if current.PublicKey == req.PublicKey {
-		return current, nil
-	}
-
-	result := r.db.WithContext(ctx).Model(&models.Users{}).
-		Where("id = ?", userId).
-		Updates(map[string]interface{}{
-			"public_key":            req.PublicKey,
-			"public_key_updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
-		})
-	if result.Error != nil {
-		return dto.PublicKeyDto{}, result.Error
-	}
-	if result.RowsAffected == 0 {
-		return dto.PublicKeyDto{}, constant.ErrNotRecordUpdate
-	}
-
-	return r.findPublicKey(ctx, userId)
+	return update, nil
 }
 
 func (r *AuthenticationRepository) findPublicKey(ctx context.Context, userId uint) (dto.PublicKeyDto, error) {
+	return findPublicKey(r.db.WithContext(ctx), userId)
+}
+
+// findPublicKey reads the key on db, which may be a transaction.
+func findPublicKey(db *gorm.DB, userId uint) (dto.PublicKeyDto, error) {
 	var publicKeyDto dto.PublicKeyDto
-	err := r.db.WithContext(ctx).Model(&models.Users{}).
+	err := db.Model(&models.Users{}).
 		Select("public_key", "COALESCE(public_key_updated_at, updated_at) AS updated_at").
 		Where("id = ? AND public_key IS NOT NULL", userId).
 		Take(&publicKeyDto).Error

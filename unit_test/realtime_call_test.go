@@ -79,7 +79,7 @@ func newCallServer(t *testing.T) (*httptest.Server, *controllers.RealtimeControl
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	controller := controllers.NewRealtimeController(callChatStub{}, callJWTStub{}, services.NewRealtimeHub(), []string{"http://localhost"})
+	controller := controllers.NewRealtimeController(callChatStub{}, callJWTStub{}, &sessionValidatorStub{active: true}, services.NewRealtimeHub(), []string{"http://localhost"})
 	router.GET("/api/v1/ws", controller.Serve)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)

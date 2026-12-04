@@ -3,6 +3,7 @@ package config
 import (
 	"lechat-backend/utils"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -42,8 +43,13 @@ type ConfigSecurity struct {
 	AttemptReset       int
 	ExpireToken        time.Duration
 	ExpireRefreshToken time.Duration
-	JwtSecret          string
-	IssuerSecretJwt    string
+	// ExpireRefreshTokenLinked is the refresh-token lifetime, in hours, of
+	// a linked (web, QR) session. Rotation keeps an active browser signed
+	// in; one left idle longer has to scan a QR code again. Read as a plain
+	// integer (e.g. 336): GetEnvAsDuration would reject a bare number.
+	ExpireRefreshTokenLinked time.Duration
+	JwtSecret                string
+	IssuerSecretJwt          string
 }
 
 type S3Config struct {
@@ -56,6 +62,34 @@ type S3Config struct {
 	AccessKeyID       string
 	SecretAccessKey   string
 	Bucket            string
+}
+
+// Headers the API needs regardless of the CORS_* environment, which may
+// list its own set: browsers send X-Link-Token to the public device-link
+// endpoints, and read Retry-After from 429 responses.
+var (
+	requiredCORSAllowHeaders  = []string{"X-Link-Token"}
+	requiredCORSExposeHeaders = []string{"Retry-After"}
+)
+
+// withHeaders returns headers plus each required one it lacks (compared
+// case-insensitively, as HTTP header names are).
+func withHeaders(headers []string, required []string) []string {
+	out := make([]string, 0, len(headers)+len(required))
+	seen := make(map[string]struct{}, len(headers)+len(required))
+	for _, header := range append(append([]string{}, headers...), required...) {
+		header = strings.TrimSpace(header)
+		key := strings.ToLower(header)
+		if header == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, header)
+	}
+	return out
 }
 
 func LoadConfig() *Config {
@@ -80,19 +114,20 @@ func LoadConfig() *Config {
 		CORS_CONFIG: CORSConfig{
 			AllowOrigins:     utils.GetEnvSlice("CORS_ALLOW_ORIGINS", []string{"http://localhost:5173"}),
 			AllowMethods:     utils.GetEnvSlice("CORS_ALLOW_METHODS", []string{"GET", "POST", "PUT", "DELETE"}),
-			AllowHeaders:     utils.GetEnvSlice("CORS_ALLOW_HEADERS", []string{"Origin", "Content-Type", "Accept", "Authorization"}),
-			ExposeHeaders:    utils.GetEnvSlice("CORS_EXPOSE_HEADERS", []string{"Content-Length"}),
+			AllowHeaders:     withHeaders(utils.GetEnvSlice("CORS_ALLOW_HEADERS", []string{"Origin", "Content-Type", "Accept", "Authorization"}), requiredCORSAllowHeaders),
+			ExposeHeaders:    withHeaders(utils.GetEnvSlice("CORS_EXPOSE_HEADERS", []string{"Content-Length"}), requiredCORSExposeHeaders),
 			AllowCredentials: utils.GetEnvAsBoolean("CORS_ALLOW_CREDENTIALS", true),
 			MaxAge:           utils.GetEnvAsDuration("CORS_MAX_AGE", 12*time.Hour),
 		},
 		SECURITY_CONFIG: ConfigSecurity{
-			MaxAttempLogin:     utils.GetEnvAsInt("MAX_ATTEMPT_LOGIN", 3),
-			BlockTime:          utils.GetEnvAsInt("BLOCK_TIME", 15),
-			AttemptReset:       utils.GetEnvAsInt("ATTEMPT_RESET", 10),
-			ExpireToken:        utils.GetEnvAsDuration("EXPIRE_TOKEN", 40),
-			ExpireRefreshToken: utils.GetEnvAsDuration("EXPIRE_REFRESH_TOKEN", 24),
-			JwtSecret:          utils.GetEnv("JWT_SECRET_KEY", "oDkdW2klaug+ehDRH2CxfQ=="),
-			IssuerSecretJwt:    utils.GetEnv("ISSUER_SECRET_JWT", "xxx-xxx--xxx--xx"),
+			MaxAttempLogin:           utils.GetEnvAsInt("MAX_ATTEMPT_LOGIN", 3),
+			BlockTime:                utils.GetEnvAsInt("BLOCK_TIME", 15),
+			AttemptReset:             utils.GetEnvAsInt("ATTEMPT_RESET", 10),
+			ExpireToken:              utils.GetEnvAsDuration("EXPIRE_TOKEN", 40),
+			ExpireRefreshToken:       utils.GetEnvAsDuration("EXPIRE_REFRESH_TOKEN", 24),
+			ExpireRefreshTokenLinked: time.Duration(utils.GetEnvAsInt("EXPIRE_REFRESH_TOKEN_LINKED", 336)),
+			JwtSecret:                utils.GetEnv("JWT_SECRET_KEY", "oDkdW2klaug+ehDRH2CxfQ=="),
+			IssuerSecretJwt:          utils.GetEnv("ISSUER_SECRET_JWT", "xxx-xxx--xxx--xx"),
 		},
 		S3_CONFIG: S3Config{
 			EndpointURL:       utils.GetEnv("S3_ENDPOINT_URL", "http://127.0.0.1:9003"),

@@ -95,6 +95,7 @@ func TestRealtimeSocketAuthenticatesAndBroadcastsMessages(t *testing.T) {
 	controller := controllers.NewRealtimeController(
 		realtimeChatStub{},
 		realtimeJWTStub{},
+		&sessionValidatorStub{active: true},
 		hub,
 		[]string{"http://localhost"},
 	)
@@ -166,6 +167,7 @@ func TestReadReceiptIsSentToMessageSenderOutsideJoinedRoom(t *testing.T) {
 	controller := controllers.NewRealtimeController(
 		receiptChatStub{},
 		receiptJWTStub{},
+		&sessionValidatorStub{active: true},
 		hub,
 		[]string{"http://localhost"},
 	)

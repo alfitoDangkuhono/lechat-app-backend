@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"lechat-backend/internal/constant"
@@ -41,45 +40,6 @@ func NewChatService(chatRepository *repository.ChatRepository) interfaces.IChat 
 		sendLimiter:    newMessageRateLimiter(sendMessageWindow, sendMessageMaxBurst),
 		keyLimiter:     newMessageRateLimiter(groupKeyWindow, groupKeyMaxBurst),
 	}
-}
-
-type messageRateLimiter struct {
-	mu      sync.Mutex
-	window  time.Duration
-	limit   int
-	buckets map[uint]*rateBucket
-}
-
-type rateBucket struct {
-	count int
-	reset time.Time
-}
-
-func newMessageRateLimiter(window time.Duration, limit int) *messageRateLimiter {
-	return &messageRateLimiter{
-		window:  window,
-		limit:   limit,
-		buckets: make(map[uint]*rateBucket),
-	}
-}
-
-func (l *messageRateLimiter) allow(userID uint) bool {
-	now := time.Now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	bucket, ok := l.buckets[userID]
-	if !ok || now.After(bucket.reset) {
-		if len(l.buckets) >= 100_000 {
-			l.buckets = make(map[uint]*rateBucket, len(l.buckets)/2+1)
-		}
-		bucket = &rateBucket{reset: now.Add(l.window)}
-		l.buckets[userID] = bucket
-	}
-	if bucket.count >= l.limit {
-		return false
-	}
-	bucket.count++
-	return true
 }
 
 func (s *ChatService) CreateConversation(ctx context.Context, userID uint, req request.CreateConversationRequest) (dto.ConversationCreationDto, error) {
@@ -185,7 +145,7 @@ func (s *ChatService) SendMessage(ctx context.Context, userID uint, conversation
 		return dto.MessageDto{}, constant.ErrChatInvalidRequest
 	}
 
-	if !s.sendLimiter.allow(userID) {
+	if !s.sendLimiter.Allow(userID) {
 		return dto.MessageDto{}, constant.ErrRateLimited
 	}
 	return s.chatRepository.SendMessage(ctx, userID, conversationID, req)
@@ -336,7 +296,7 @@ func (s *ChatService) UploadGroupKeys(ctx context.Context, userID uint, conversa
 	if len(req.Keys) > maxGroupKeyBatch {
 		return constant.ErrPayloadTooLarge
 	}
-	if !s.keyLimiter.allow(userID) {
+	if !s.keyLimiter.Allow(userID) {
 		return constant.ErrRateLimited
 	}
 

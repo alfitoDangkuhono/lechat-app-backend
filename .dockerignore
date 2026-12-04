@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+.aider*
+.vscode
+.idea
+logs/
+tmp/
+docs/
+unit_test/
+*.png
+*.md
+Dockerfile
+docker-compose*.yml
