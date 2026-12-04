@@ -30,6 +30,11 @@ type HTTPConfig struct {
 	// SlowThreshold marks requests at or above it as slow (WARN log, counter
 	// http.server.slow_requests). Zero disables slow-request detection.
 	SlowThreshold time.Duration
+	// LongPoll reports whether a request is a long-poll, held open on
+	// purpose until something changes. Like WebSocket upgrades, long-polls
+	// are kept out of the latency histogram and never flagged as slow. Nil
+	// means no request is a long-poll.
+	LongPoll func(c *gin.Context) bool
 }
 
 type httpInstruments struct {
@@ -55,7 +60,7 @@ func newHTTPInstruments() (*httpInstruments, error) {
 	}
 	if ins.duration, err = m.Float64Histogram("http.server.request.duration",
 		metric.WithUnit("s"),
-		metric.WithDescription("HTTP request latency. WebSocket upgrades are excluded (see realtime.session.duration)."),
+		metric.WithDescription("HTTP request latency. WebSocket upgrades (see realtime.session.duration) and long-polls are excluded."),
 		metric.WithExplicitBucketBoundaries(latencyBuckets...)); err != nil {
 		return nil, err
 	}
@@ -112,11 +117,12 @@ func GinMiddleware(cfg HTTPConfig) (gin.HandlerFunc, error) {
 		}
 		method := normalizeMethod(req.Method)
 		websocket := isWebSocketUpgrade(c)
+		longPoll := cfg.LongPoll != nil && cfg.LongPoll(c)
 
 		ctx := propagator.Extract(req.Context(), propagation.HeaderCarrier(req.Header))
 		ctx, span := t.Start(ctx, method+" "+route,
 			trace.WithSpanKind(trace.SpanKindServer),
-			trace.WithAttributes(requestSpanAttributes(c, method, route, websocket)...),
+			trace.WithAttributes(requestSpanAttributes(c, method, route, websocket, longPoll)...),
 		)
 		defer span.End()
 		c.Request = req.WithContext(ctx)
@@ -143,7 +149,8 @@ func GinMiddleware(cfg HTTPConfig) (gin.HandlerFunc, error) {
 		if responseSize < 0 {
 			responseSize = 0
 		}
-		slow := !websocket && cfg.SlowThreshold > 0 && elapsed >= cfg.SlowThreshold
+		held := websocket || longPoll
+		slow := !held && cfg.SlowThreshold > 0 && elapsed >= cfg.SlowThreshold
 
 		span.SetAttributes(
 			attribute.Int("http.response.status_code", status),
@@ -170,7 +177,7 @@ func GinMiddleware(cfg HTTPConfig) (gin.HandlerFunc, error) {
 		}
 		attrs := metric.WithAttributes(labels...)
 		ins.count.Add(ctx, 1, attrs)
-		if !websocket {
+		if !held {
 			ins.duration.Record(ctx, elapsed.Seconds(), attrs)
 			ins.responseSize.Record(ctx, int64(responseSize), attrs)
 			if req.ContentLength >= 0 {
@@ -190,6 +197,7 @@ func GinMiddleware(cfg HTTPConfig) (gin.HandlerFunc, error) {
 				responseSize: responseSize,
 				slow:         slow,
 				websocket:    websocket,
+				longPoll:     longPoll,
 				traceID:      TraceID(ctx),
 				spanID:       spanIDOf(ctx),
 			})
@@ -227,7 +235,7 @@ func SetGinUser(c *gin.Context, userID uint) {
 	SetUser(c.Request.Context(), userID)
 }
 
-func requestSpanAttributes(c *gin.Context, method, route string, websocket bool) []attribute.KeyValue {
+func requestSpanAttributes(c *gin.Context, method, route string, websocket, longPoll bool) []attribute.KeyValue {
 	req := c.Request
 	scheme := "http"
 	if req.TLS != nil {
@@ -257,6 +265,9 @@ func requestSpanAttributes(c *gin.Context, method, route string, websocket bool)
 	}
 	if websocket {
 		attrs = append(attrs, attribute.Bool("http.websocket_upgrade", true))
+	}
+	if longPoll {
+		attrs = append(attrs, attribute.Bool("http.long_poll", true))
 	}
 	return attrs
 }
@@ -289,6 +300,7 @@ type accessEntry struct {
 	responseSize int
 	slow         bool
 	websocket    bool
+	longPoll     bool
 	traceID      string
 	spanID       string
 }
@@ -315,6 +327,9 @@ func writeAccessLog(w io.Writer, c *gin.Context, e accessEntry) {
 	}
 	if e.websocket {
 		b.WriteString(" websocket=true")
+	}
+	if e.longPoll {
+		b.WriteString(" long_poll=true")
 	}
 	if e.slow {
 		b.WriteString(" slow=true")

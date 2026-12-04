@@ -50,6 +50,7 @@ func main() {
 	httpTelemetry, err := observability.GinMiddleware(observability.HTTPConfig{
 		LogWriter:     appLogger.Writer(),
 		SlowThreshold: config.HTTP_SLOW_REQUEST_THRESHOLD,
+		LongPoll:      routes.IsDeviceLinkLongPoll,
 	})
 	if err != nil {
 		helpers.IsPanic("failed to initialize HTTP telemetry", err)
@@ -82,21 +83,30 @@ func main() {
 	chatRepository := repository.NewChatRepository(database.DB)
 	contactRepository := repository.NewContactRepository(database.DB)
 	tokenRevocationRepository := repository.NewTokenRevocationRepository(database.DB)
+	sessionRepository := repository.NewSessionRepository(database.DB)
+	deviceLinkRepository := repository.NewDeviceLinkRepository(database.DB)
 	// services
-	jwtService := services.NewJwtService(tokenRevocationRepository)
-	authenticationService := services.NewAuthenticationService(authenticationRepository)
+	sessionGuard := services.NewSessionGuard(sessionRepository)
+	jwtService := services.NewJwtService(tokenRevocationRepository, sessionGuard)
 	avatarService := services.NewAvatarService(authenticationRepository, s3Storage)
 	chatService := services.NewChatService(chatRepository)
 	contactService := services.NewContactService(contactRepository)
 	realtimeHub := services.NewRealtimeHub()
+	sessionNotifier := services.NewRealtimeSessionNotifier(realtimeHub)
+	sessionService := services.NewSessionService(sessionRepository, sessionGuard, sessionNotifier)
+	authenticationService := services.NewAuthenticationService(authenticationRepository, sessionService)
+	deviceLinkService := services.NewDeviceLinkService(deviceLinkRepository, services.NewLinkNotifier(), sessionNotifier)
 	// Controllers
-	authenticationController := controllers.NewAuthenticationController(authenticationService, jwtService, avatarService)
+	authenticationController := controllers.NewAuthenticationController(authenticationService, jwtService, sessionService, avatarService)
+	deviceLinkController := controllers.NewDeviceLinkController(deviceLinkService, jwtService, sessionService)
+	deviceController := controllers.NewDeviceController(sessionService)
 	avatarController := controllers.NewAvatarController(avatarService, realtimeHub)
 	chatController := controllers.NewChatController(chatService, realtimeHub)
 	contactController := controllers.NewContactController(contactService, realtimeHub)
 	realtimeController := controllers.NewRealtimeController(
 		chatService,
 		jwtService,
+		sessionGuard,
 		realtimeHub,
 		config.CORS_CONFIG.AllowOrigins,
 	)
@@ -106,6 +116,17 @@ func main() {
 	routes.ProfileAvatarRoutes(router, jwtService, avatarController)
 	routes.ContactRoutes(router, jwtService, contactController)
 	routes.RealtimeRoutes(router, realtimeController)
+	routes.DeviceLinkRoutes(router, jwtService, deviceLinkController)
+	routes.DeviceRoutes(router, jwtService, deviceController)
+
+	// Background cleanup: expires device links (dropping bundles at rest)
+	// and deletes old links and token revocations. Stops before exit.
+	jobsCtx, stopJobs := context.WithCancel(context.Background())
+	jobsDone := make(chan struct{})
+	go func() {
+		defer close(jobsDone)
+		services.NewCleanupJob(repository.NewMaintenanceRepository(database.DB), appLogger).Run(jobsCtx)
+	}()
 
 	server := &http.Server{
 		Addr:    ":" + config.APP_CONFIG.APP_PORT,
@@ -131,4 +152,6 @@ func main() {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		appLogger.Error(err)
 	}
+	stopJobs()
+	<-jobsDone
 }

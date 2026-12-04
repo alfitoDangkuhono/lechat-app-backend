@@ -18,11 +18,16 @@ import (
 
 type AuthenticationService struct {
 	authenticationRepository *repository.AuthenticationRepository
+	revocations              interfaces.ISessionRevocations
 }
 
-func NewAuthenticationService(AuthenticatuonRepository *repository.AuthenticationRepository) interfaces.IAuthentications {
+// NewAuthenticationService builds the service. revocations finishes the
+// linked-session revocations of an identity key change; it may be nil only
+// where no session is ever revoked (tests).
+func NewAuthenticationService(AuthenticatuonRepository *repository.AuthenticationRepository, revocations interfaces.ISessionRevocations) interfaces.IAuthentications {
 	return &AuthenticationService{
 		authenticationRepository: AuthenticatuonRepository,
+		revocations:              revocations,
 	}
 }
 
@@ -84,11 +89,15 @@ func (s *AuthenticationService) UpdatePublicKeys(ctx context.Context, userId uin
 	if !helpers.IsValidPublicKeyP256(req.PublicKey) {
 		return dto.PublicKeyDto{}, constant.ErrInvalidPublicKey
 	}
-	publicKeyDto, err := s.authenticationRepository.UpdatePublicKeys(ctx, userId, req)
+	update, err := s.authenticationRepository.UpdatePublicKeys(ctx, userId, req)
 	if err != nil {
 		return dto.PublicKeyDto{}, err
 	}
-	return publicKeyDto, nil
+	// Committed: linked sessions held the old private key.
+	if s.revocations != nil && len(update.RevokedSessions) > 0 {
+		s.revocations.AfterRevoke(userId, models.SessionRevokedIdentityChanged, update.RevokedSessions)
+	}
+	return update.Key, nil
 }
 
 func (s *AuthenticationService) GetUserPublicKey(ctx context.Context, userID uint) (dto.PublicKeyDto, error) {

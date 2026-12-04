@@ -15,4 +15,6 @@ type ProfileDto struct {
 	AvatarURL          *string   `json:"avatar_url"`
 	AvatarURLExpiresIn int       `json:"avatar_url_expires_in,omitempty"`
 	PublicKey          *string   `json:"public_key"`
+	// Session is filled from the token, not the database.
+	Session *SessionInfoDto `json:"session,omitempty" gorm:"-"`
 }

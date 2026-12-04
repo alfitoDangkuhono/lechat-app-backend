@@ -25,17 +25,21 @@ const (
 	realtimePongWait   = 60 * time.Second
 	realtimePingPeriod = (realtimePongWait * 9) / 10
 	realtimeAuthPeriod = 15 * time.Second
-	realtimeAuthWait   = 8 * time.Second
-	realtimeMaxMessage = 64 * 1024
+	// realtimeSessionCheckWait bounds one periodic session check.
+	realtimeSessionCheckWait = 5 * time.Second
+	realtimeAuthWait         = 8 * time.Second
+	realtimeMaxMessage       = 64 * 1024
 )
 
 type RealtimeController struct {
 	chat       interfaces.IChat
 	jwt        interfaces.IJwtInterface
+	sessions   interfaces.ISessionValidator
 	hub        *services.RealtimeHub
 	calls      *services.CallRegistry
 	groupCalls *services.GroupCallRegistry
 	callGrace  time.Duration
+	authPeriod time.Duration
 	origins    map[string]struct{}
 	upgrader   websocket.Upgrader
 }
@@ -76,7 +80,7 @@ type realtimeEvent struct {
 	Error          string      `json:"error,omitempty"`
 }
 
-func NewRealtimeController(chat interfaces.IChat, jwt interfaces.IJwtInterface, hub *services.RealtimeHub, allowedOrigins []string) *RealtimeController {
+func NewRealtimeController(chat interfaces.IChat, jwt interfaces.IJwtInterface, sessions interfaces.ISessionValidator, hub *services.RealtimeHub, allowedOrigins []string) *RealtimeController {
 	origins := make(map[string]struct{}, len(allowedOrigins))
 	for _, origin := range allowedOrigins {
 		origin = strings.TrimSpace(origin)
@@ -88,10 +92,12 @@ func NewRealtimeController(chat interfaces.IChat, jwt interfaces.IJwtInterface, 
 	controller := &RealtimeController{
 		chat:       chat,
 		jwt:        jwt,
+		sessions:   sessions,
 		hub:        hub,
 		calls:      services.NewCallRegistry(),
 		groupCalls: services.NewGroupCallRegistry(),
 		callGrace:  defaultCallReconnectGrace,
+		authPeriod: realtimeAuthPeriod,
 		origins:    origins,
 	}
 	// Telemetry is best-effort: a registration failure is reported through
@@ -130,7 +136,11 @@ func (c *RealtimeController) Serve(ctx *gin.Context) {
 		var err error
 		claims, err = c.validateAccessToken(ctx.Request.Context(), token)
 		if err != nil {
-			ctx.JSON(http.StatusUnauthorized, gin.H{"code": http.StatusUnauthorized, "message": constant.ErrInvalidToken.Error()})
+			message := constant.ErrInvalidToken.Error()
+			if errors.Is(err, constant.ErrSessionRevoked) {
+				message = constant.ErrSessionRevoked.Error()
+			}
+			ctx.JSON(http.StatusUnauthorized, gin.H{"code": http.StatusUnauthorized, "message": message})
 			return
 		}
 	}
@@ -150,7 +160,11 @@ func (c *RealtimeController) Serve(ctx *gin.Context) {
 		}
 		claims, err = c.validateAccessToken(ctx.Request.Context(), frame.Token)
 		if err != nil {
-			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "invalid access token"), time.Now().Add(realtimeWriteWait))
+			closeMessage := websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "invalid access token")
+			if errors.Is(err, constant.ErrSessionRevoked) {
+				closeMessage = sessionRevokedCloseMessage()
+			}
+			_ = conn.WriteControl(websocket.CloseMessage, closeMessage, time.Now().Add(realtimeWriteWait))
 			_ = conn.Close()
 			return
 		}
@@ -163,7 +177,7 @@ func (c *RealtimeController) Serve(ctx *gin.Context) {
 	})
 
 	observability.SetGinUser(ctx, claims.UserId)
-	client := c.hub.Register(claims.UserId)
+	client := c.hub.RegisterSession(claims.UserId, claims.SessionId, claims.Kind())
 	endSession := observability.StartRealtimeSession(ctx.Request.Context())
 	defer endSession()
 	defer func() {
@@ -187,6 +201,55 @@ func (c *RealtimeController) checkOrigin(req *http.Request) bool {
 	}
 	_, allowed := c.origins[origin]
 	return allowed
+}
+
+// SetAuthCheckPeriod changes how often open sockets are re-checked; tests
+// shorten it. It must be called before the first connection.
+func (c *RealtimeController) SetAuthCheckPeriod(d time.Duration) {
+	c.authPeriod = d
+}
+
+// periodicAuthCheck decides whether an open socket may stay open, returning
+// the close frame to send when it may not.
+//
+// A socket of a session lives as long as the session: the access token
+// only has to be valid at connect, since revoking the session (logout,
+// removal from the phone) is what ends access and closes the socket. Before
+// this, the 40-second access token was re-checked and every socket was
+// dropped about a minute after connecting, forcing clients to reconnect.
+//
+// A socket opened with a token from before sessions existed has nothing
+// else to go on and still ends when that token expires.
+func (c *RealtimeController) periodicAuthCheck(client *services.RealtimeClient, token string) []byte {
+	if sessionID := client.SessionID(); sessionID != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), realtimeSessionCheckWait)
+		defer cancel()
+		active, err := c.sessions.IsSessionActive(ctx, sessionID, client.UserID())
+		if err != nil {
+			// A database hiccup must not drop every socket; the next tick
+			// checks again.
+			return nil
+		}
+		if !active {
+			// Revoked by a path that did not close the socket itself
+			// (e.g. another server process): 4001 without an event.
+			return sessionRevokedCloseMessage()
+		}
+		c.sessions.MarkSessionSeen(sessionID)
+		return nil
+	}
+
+	if _, err := c.validateAccessToken(context.Background(), token); err != nil {
+		if errors.Is(err, constant.ErrSessionRevoked) {
+			return sessionRevokedCloseMessage()
+		}
+		return websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "access token expired or revoked")
+	}
+	return nil
+}
+
+func sessionRevokedCloseMessage() []byte {
+	return websocket.FormatCloseMessage(services.RealtimeCloseSessionRevoked, constant.ErrSessionRevoked.Error())
 }
 
 func bearerToken(header string) string {
@@ -371,7 +434,7 @@ func (c *RealtimeController) broadcastConversationMembers(ctx context.Context, c
 
 func (c *RealtimeController) writePump(conn *websocket.Conn, client *services.RealtimeClient, token string) {
 	pingTicker := time.NewTicker(realtimePingPeriod)
-	authTicker := time.NewTicker(realtimeAuthPeriod)
+	authTicker := time.NewTicker(c.authPeriod)
 	defer pingTicker.Stop()
 	defer authTicker.Stop()
 	defer conn.Close()
@@ -383,11 +446,29 @@ func (c *RealtimeController) writePump(conn *websocket.Conn, client *services.Re
 				return
 			}
 		case <-authTicker.C:
-			if _, err := c.validateAccessToken(context.Background(), token); err != nil {
+			if closeMessage := c.periodicAuthCheck(client, token); closeMessage != nil {
 				_ = conn.SetWriteDeadline(time.Now().Add(realtimeWriteWait))
-				_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "access token expired or revoked"))
+				_ = conn.WriteMessage(websocket.CloseMessage, closeMessage)
 				return
 			}
+		case <-client.Revoked():
+			// Flush what was queued before the revoke (the session.revoked
+			// event among it), then close with 4001.
+		flush:
+			for {
+				select {
+				case payload := <-client.SendQueue():
+					_ = conn.SetWriteDeadline(time.Now().Add(realtimeWriteWait))
+					if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+						return
+					}
+				default:
+					break flush
+				}
+			}
+			_ = conn.SetWriteDeadline(time.Now().Add(realtimeWriteWait))
+			_ = conn.WriteMessage(websocket.CloseMessage, sessionRevokedCloseMessage())
+			return
 		case <-pingTicker.C:
 			_ = conn.SetWriteDeadline(time.Now().Add(realtimeWriteWait))
 			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {

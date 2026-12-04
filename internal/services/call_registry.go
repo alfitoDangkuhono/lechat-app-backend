@@ -89,7 +89,7 @@ func (r *CallRegistry) Start(callID, conversationID string, caller, callee CallP
 func (r *CallRegistry) AllowInvite(userID uint) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.inviteLimiter.allow(userID)
+	return r.inviteLimiter.Allow(userID)
 }
 
 // Lookup returns a snapshot of the call, if the server knows it.

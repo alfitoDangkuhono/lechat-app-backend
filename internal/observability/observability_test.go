@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel"
@@ -215,5 +216,67 @@ func TestCompactSQL(t *testing.T) {
 	}
 	if got := compactSQL(strings.Repeat("a", 10), 4); got != "aaaa…" {
 		t.Fatalf("truncate = %q", got)
+	}
+}
+
+func slowCountFor(t *testing.T, route string) int64 {
+	t.Helper()
+	sum, ok := collect(t)["http.server.slow_requests"].Data.(metricdata.Sum[int64])
+	if !ok {
+		return 0
+	}
+	var total int64
+	for _, dp := range sum.DataPoints {
+		if v, ok := dp.Attributes.Value("http.route"); ok && v.AsString() == route {
+			total += dp.Value
+		}
+	}
+	return total
+}
+
+func TestGinMiddlewareDoesNotFlagLongPollAsSlow(t *testing.T) {
+	var logs bytes.Buffer
+	mw, err := GinMiddleware(HTTPConfig{
+		LogWriter:     &logs,
+		SlowThreshold: time.Nanosecond,
+		LongPoll:      func(c *gin.Context) bool { return c.Query("wait") != "" },
+	})
+	if err != nil {
+		t.Fatalf("GinMiddleware: %v", err)
+	}
+	router := gin.New()
+	router.Use(mw)
+	router.GET("/poll/:id", func(c *gin.Context) {
+		time.Sleep(2 * time.Millisecond)
+		c.Status(http.StatusOK)
+	})
+
+	// Metrics are cumulative across tests and -count runs: compare deltas.
+	slowBefore := slowCountFor(t, "/poll/:id")
+	latencyBefore := histogramCountFor(collect(t)["http.server.request.duration"], "/poll/:id")
+
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/poll/1?wait=25", nil))
+	span := findSpan(t, "GET /poll/:id")
+	if v, _ := attr(span, "http.long_poll"); !v.AsBool() {
+		t.Error("long-poll span must carry http.long_poll")
+	}
+	if _, flagged := attr(span, "http.slow_request"); flagged {
+		t.Error("long-poll must not be flagged slow on the span")
+	}
+	if line := logs.String(); !strings.Contains(line, "INFO") || !strings.Contains(line, "long_poll=true") || strings.Contains(line, "slow=true") {
+		t.Errorf("access log = %q", line)
+	}
+	if slowCountFor(t, "/poll/:id") != slowBefore || histogramCountFor(collect(t)["http.server.request.duration"], "/poll/:id") != latencyBefore {
+		t.Error("long-poll must stay out of the slow counter and latency histogram")
+	}
+
+	// The same route without wait is an ordinary request.
+	logs.Reset()
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/poll/1", nil))
+	if line := logs.String(); !strings.Contains(line, "slow=true") || strings.Contains(line, "long_poll") {
+		t.Errorf("short poll access log = %q", line)
+	}
+	if slowCountFor(t, "/poll/:id") != slowBefore+1 {
+		t.Error("short poll past the threshold must count as slow")
 	}
 }

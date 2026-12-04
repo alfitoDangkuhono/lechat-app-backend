@@ -25,11 +25,12 @@ JWT_SECRET_KEY=replace-with-a-long-random-secret
 ISSUER_SECRET_JWT=lechat-backend
 EXPIRE_TOKEN=40
 EXPIRE_REFRESH_TOKEN=24
+EXPIRE_REFRESH_TOKEN_LINKED=336
 
 CORS_ALLOW_ORIGINS=http://localhost:5173
 CORS_ALLOW_METHODS=GET,POST,PUT,DELETE
-CORS_ALLOW_HEADERS=Origin,Content-Type,Accept,Authorization
-CORS_EXPOSE_HEADERS=Content-Length
+CORS_ALLOW_HEADERS=Origin,Content-Type,Accept,Authorization,X-Link-Token
+CORS_EXPOSE_HEADERS=Content-Length,Retry-After
 CORS_ALLOW_CREDENTIALS=true
 CORS_MAX_AGE=12h
 
@@ -45,15 +46,17 @@ DB_SLOW_QUERY_THRESHOLD=200ms
 HTTP_SLOW_REQUEST_THRESHOLD=1s
 ```
 
-`EXPIRE_TOKEN` adalah masa berlaku access token dalam detik, sedangkan `EXPIRE_REFRESH_TOKEN` dalam jam. Atur secret JWT yang unik dan kuat di environment; jangan gunakan default untuk deployment.
+`EXPIRE_TOKEN` adalah masa berlaku access token dalam detik, sedangkan `EXPIRE_REFRESH_TOKEN` dalam jam. `EXPIRE_REFRESH_TOKEN_LINKED` adalah masa berlaku refresh token sesi web tertaut (login QR), dalam jam (default `336` = 14 hari). Atur secret JWT yang unik dan kuat di environment; jangan gunakan default untuk deployment.
 
 ## OpenTelemetry
 
 Aplikasi mengirim traces dan metrics menggunakan OTLP over HTTP. Jalankan OpenTelemetry Collector atau backend yang menerima OTLP pada endpoint yang dikonfigurasi. `OTEL_EXPORTER_OTLP_ENDPOINT` default ke `http://localhost:4318`; `OTEL_SERVICE_NAME` default ke `lechat-backend`. Ikuti format OTLP HTTP exporter untuk konfigurasi autentikasi/headers bila diperlukan. Jika Collector tidak tersedia, telemetry tidak akan tersimpan dan exporter dapat mencatat error.
 
-Instrumentasi mencakup trace request HTTP dan frame WebSocket, query dan transaksi database (tersambung ke request lewat `context`), metrik HTTP, database, connection pool, realtime/panggilan, serta runtime Go. Setiap response membawa header `X-Trace-Id`, dan access log mencatat `trace_id` per request. Span database memuat SQL berparameter (`$1`, `$2`, …); nilai parameter tidak pernah ikut ke span, metrik, maupun log.
+Instrumentasi mencakup trace request HTTP dan frame WebSocket, query dan transaksi database (tersambung ke request lewat `context`), metrik HTTP, database, connection pool, realtime/panggilan, serta runtime Go. Setiap response membawa header `X-Trace-Id`, dan access log mencatat `trace_id` per request. Span database memuat SQL berparameter (`$1`, `$2`, …); nilai parameter tidak pernah ikut ke span, metrik, maupun log, termasuk untuk `db.Raw(...).Scan(...)` (lihat `database.NewSQLLogger`).
 
-`DB_SLOW_QUERY_THRESHOLD` (default `200ms`) dan `HTTP_SLOW_REQUEST_THRESHOLD` (default `1s`) mengatur ambang query/request lambat. Setel sebagai durasi Go, misalnya `500ms` atau `1s`. Setel `OTEL_SDK_DISABLED=true` untuk menjalankan aplikasi tanpa collector.
+`DB_SLOW_QUERY_THRESHOLD` (default `200ms`) dan `HTTP_SLOW_REQUEST_THRESHOLD` (default `1s`) mengatur ambang query/request lambat. Setel sebagai durasi Go, misalnya `500ms` atau `1s`. Long-poll `GET /api/v1/device-links/:link_id/status?wait=…` sengaja ditahan sampai 25 detik, jadi tidak pernah ditandai lambat dan tidak masuk histogram latency (access log memberi `long_poll=true`). Setel `OTEL_SDK_DISABLED=true` untuk menjalankan aplikasi tanpa collector.
+
+Sebuah job latar berjalan tiap menit (`services.CleanupJob`). Job ini menandai device link yang kedaluwarsa sebagai `expired` sambil menghapus bundle-nya, menghapus link yang sudah selesai setelah 24 jam, dan menghapus `token_revocations` yang tokennya sudah kedaluwarsa. Job hanya mencatat jumlah baris, dan aman dijalankan bersamaan di beberapa instance.
 
 Katalog metric, struktur trace, format log, contoh query, dan aturan untuk developer (meneruskan `context`, transaksi, error internal) ada di [docs/OBSERVABILITY.md](./docs/OBSERVABILITY.md).
 
@@ -80,6 +83,8 @@ Jalankan migrasi SQL pada database PostgreSQL sebelum memulai aplikasi, dengan u
 15. `internal/database/migrations/20261119000000_e2ee_direct_contract_iter1.up.sql`
 16. `internal/database/migrations/20261120000000_backfill_public_key_updated_at.up.sql`
 17. `internal/database/migrations/20261123000000_e2ee_group_contract_iter2.up.sql`
+18. `internal/database/migrations/20261203100000_user_sessions.up.sql`
+19. `internal/database/migrations/20261203100100_device_links.up.sql`
 
 Migrasi `20261103070000_chat_hardening` menambah constraint pasangan pengguna direct. Setiap percakapan `direct` harus dibuat dengan `direct_user_low` dan `direct_user_high` berisi ID pengguna terurut (nilai rendah terlebih dahulu); keduanya harus menjadi anggota percakapan. Migrasi `20261103133900_contacts` menambah pertemanan dan mensyaratkan kontak berstatus `accepted` untuk chat direct. Percakapan direct lama yang tidak memiliki relasi kontak accepted tidak tampil/dapat digunakan sampai kedua pengguna berteman. Untuk pengiriman ulang yang idempotent, klien perlu mengirim `client_message_id` yang sama pada retry. Lampiran menyimpan `storage_key` dan metadata di database; isi file tetap perlu disimpan di object storage.
 
@@ -175,6 +180,22 @@ go run .
 ```
 
 Server berjalan pada port `APP_PORT` (default `8989`). Endpoint health check tersedia di `GET /health`.
+
+### Docker Compose
+
+`docker-compose.yml` menjalankan PostgreSQL, migrasi (`golang-migrate`), RustFS (object storage S3-compatible) beserta pembuatan bucket, dan API:
+
+```powershell
+copy .env.example .env   # isi DATABASE_PASSWORD, JWT_SECRET_KEY, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY
+docker compose up -d --build
+```
+
+- API: `http://localhost:8989`, RustFS S3 API: `http://localhost:9003`, RustFS console: `http://localhost:9001`.
+- Host database, endpoint S3, dan endpoint OTLP otomatis diarahkan ke container; nilai lain dibaca dari `.env`.
+- `S3_ACCESS_KEY_ID` dan `S3_SECRET_ACCESS_KEY` sekaligus menjadi kredensial admin RustFS (default `rustfsadmin` bila kosong). Jika `DATABASE_PASSWORD` berisi karakter khusus URL, encode dulu karena dipakai di URL migrasi.
+- Untuk tes avatar dari HP di LAN, setel `DOCKER_S3_PUBLIC_ENDPOINT_URL=http://<IP-LAN>:9003`.
+- Observability (Grafana + OTLP di `http://localhost:3000`): set `DOCKER_OTEL_SDK_DISABLED=false` lalu `docker compose --profile observability up -d`.
+- Migrasi baru dijalankan otomatis setiap `docker compose up`. Hapus semua data: `docker compose down -v`.
 
 ## API
 

@@ -7,7 +7,7 @@ import (
 )
 
 type IJwtInterface interface {
-	GenerateToken(idUser uint, userName string, email string, isRefreshToken bool) (string, error)
+	GenerateToken(subject models.TokenSubject, isRefreshToken bool) (string, error)
 	ValidateToken(ctx context.Context, token string) (*models.JwtClaims, error)
 	RevokeToken(ctx context.Context, tokenID string, expiresAt time.Time) error
 }
