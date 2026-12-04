@@ -9,105 +9,105 @@
 
 name: lechat
 
-x-db-env: &db-env
-  DATABASE_USER: ${DATABASE_USER:-postgres}
-  DATABASE_PASSWORD: ${DATABASE_PASSWORD:-postgres}
-  DATABASE_NAME: ${DATABASE_NAME:-lechat}
+# x-db-env: &db-env
+#   DATABASE_USER: ${DATABASE_USER:-postgres}
+#   DATABASE_PASSWORD: ${DATABASE_PASSWORD:-postgres}
+#   DATABASE_NAME: ${DATABASE_NAME:-lechat}
 
 services:
-  postgres:
-    image: postgres:17-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${DATABASE_USER:-postgres}
-      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-postgres}
-      POSTGRES_DB: ${DATABASE_NAME:-lechat}
-      TZ: Asia/Jakarta
-    ports:
-      - "${POSTGRES_HOST_PORT:-5432}:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
-      interval: 5s
-      timeout: 3s
-      retries: 20
+  # postgres:
+  #   image: postgres:17-alpine
+  #   restart: unless-stopped
+  #   environment:
+  #     POSTGRES_USER: ${DATABASE_USER:-postgres}
+  #     POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-postgres}
+  #     POSTGRES_DB: ${DATABASE_NAME:-lechat}
+  #     TZ: Asia/Jakarta
+  #   ports:
+  #     - "${POSTGRES_HOST_PORT:-5432}:5432"
+  #   volumes:
+  #     - pgdata:/var/lib/postgresql/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+  #     interval: 5s
+  #     timeout: 3s
+  #     retries: 20
 
-  # Applies internal/database/migrations (golang-migrate), then exits.
-  # The password goes into a URL: URL-encode it if it has special characters.
-  migrate:
-    image: migrate/migrate:v4.18.3
-    depends_on:
-      postgres:
-        condition: service_healthy
-    volumes:
-      - ./internal/database/migrations:/migrations:ro
-    command:
-      - -path=/migrations
-      - -database=postgres://${DATABASE_USER:-postgres}:${DATABASE_PASSWORD:-postgres}@postgres:5432/${DATABASE_NAME:-lechat}?sslmode=disable
-      - up
-    restart: "no"
+  # # Applies internal/database/migrations (golang-migrate), then exits.
+  # # The password goes into a URL: URL-encode it if it has special characters.
+  # migrate:
+  #   image: migrate/migrate:v4.18.3
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #   volumes:
+  #     - ./internal/database/migrations:/migrations:ro
+  #   command:
+  #     - -path=/migrations
+  #     - -database=postgres://${DATABASE_USER:-postgres}:${DATABASE_PASSWORD:-postgres}@postgres:5432/${DATABASE_NAME:-lechat}?sslmode=disable
+  #     - up
+  #   restart: "no"
 
-  # RustFS runs as UID 10001; a fresh named volume is owned by root, so
-  # hand it over before RustFS starts (otherwise: permission denied).
-  rustfs-perms:
-    image: busybox:1.37
-    command: ["sh", "-c", "chown -R 10001:10001 /data"]
-    volumes:
-      - rustfsdata:/data
-    restart: "no"
+  # # RustFS runs as UID 10001; a fresh named volume is owned by root, so
+  # # hand it over before RustFS starts (otherwise: permission denied).
+  # rustfs-perms:
+  #   image: busybox:1.37
+  #   command: ["sh", "-c", "chown -R 10001:10001 /data"]
+  #   volumes:
+  #     - rustfsdata:/data
+  #   restart: "no"
 
-  # S3-compatible object storage (avatars).
-  rustfs:
-    image: rustfs/rustfs:1.0.5
-    restart: unless-stopped
-    depends_on:
-      rustfs-perms:
-        condition: service_completed_successfully
-    environment:
-      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-rustfsadmin}
-      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-rustfsadmin}
-      RUSTFS_VOLUMES: /data
-      RUSTFS_ADDRESS: 0.0.0.0:9003
-      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
-      RUSTFS_CONSOLE_ENABLE: "true"
-      RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS: "*"
-    ports:
-      - "${S3_HOST_PORT:-9003}:9003"   # S3 API (matches S3_ENDPOINT_URL in .env.example)
-      - "${S3_CONSOLE_HOST_PORT:-9001}:9001"
-    volumes:
-      - rustfsdata:/data
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9003/health >/dev/null || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-      start_period: 10s
+  # # S3-compatible object storage (avatars).
+  # rustfs:
+  #   image: rustfs/rustfs:1.0.5
+  #   restart: unless-stopped
+  #   depends_on:
+  #     rustfs-perms:
+  #       condition: service_completed_successfully
+  #   environment:
+  #     RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-rustfsadmin}
+  #     RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-rustfsadmin}
+  #     RUSTFS_VOLUMES: /data
+  #     RUSTFS_ADDRESS: 0.0.0.0:9003
+  #     RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+  #     RUSTFS_CONSOLE_ENABLE: "true"
+  #     RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS: "*"
+  #   ports:
+  #     - "${S3_HOST_PORT:-9003}:9003"   # S3 API (matches S3_ENDPOINT_URL in .env.example)
+  #     - "${S3_CONSOLE_HOST_PORT:-9001}:9001"
+  #   volumes:
+  #     - rustfsdata:/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9003/health >/dev/null || exit 1"]
+  #     interval: 5s
+  #     timeout: 3s
+  #     retries: 20
+  #     start_period: 10s
 
-  # Creates the private avatar bucket once RustFS is up, then exits.
-  s3-init:
-    image: amazon/aws-cli:latest
-    depends_on:
-      rustfs:
-        condition: service_healthy
-    environment:
-      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-rustfsadmin}
-      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-rustfsadmin}
-      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
-      # Newer aws-cli sends CRC checksums by default; keep requests plain.
-      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-      S3_BUCKET: ${S3_BUCKET:-lechat-app}
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -e
-        if aws --endpoint-url http://rustfs:9003 s3api head-bucket --bucket "$$S3_BUCKET" 2>/dev/null; then
-          echo "bucket $$S3_BUCKET already exists"
-        else
-          aws --endpoint-url http://rustfs:9003 s3api create-bucket --bucket "$$S3_BUCKET"
-        fi
-    restart: "no"
+  # # Creates the private avatar bucket once RustFS is up, then exits.
+  # s3-init:
+  #   image: amazon/aws-cli:latest
+  #   depends_on:
+  #     rustfs:
+  #       condition: service_healthy
+  #   environment:
+  #     AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-rustfsadmin}
+  #     AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-rustfsadmin}
+  #     AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
+  #     # Newer aws-cli sends CRC checksums by default; keep requests plain.
+  #     AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  #     AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  #     S3_BUCKET: ${S3_BUCKET:-lechat-app}
+  #   entrypoint: ["/bin/sh", "-c"]
+  #   command:
+  #     - |
+  #       set -e
+  #       if aws --endpoint-url http://rustfs:9003 s3api head-bucket --bucket "$$S3_BUCKET" 2>/dev/null; then
+  #         echo "bucket $$S3_BUCKET already exists"
+  #       else
+  #         aws --endpoint-url http://rustfs:9003 s3api create-bucket --bucket "$$S3_BUCKET"
+  #       fi
+  #   restart: "no"
 
   api:
     build:
