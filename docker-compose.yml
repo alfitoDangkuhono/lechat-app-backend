@@ -116,23 +116,17 @@ services:
         APP_VERSION: ${APP_VERSION:-docker}
     image: lechat-backend:local
     restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-      s3-init:
-        condition: service_completed_successfully
+    # PostgreSQL and RustFS run on the host (their services are commented
+    # out above); host.docker.internal reaches the host from the container.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     env_file:
       - path: .env
         required: false
     environment:
-      <<: *db-env
       APP_PORT: ${APP_PORT:-8989}
-      DATABASE_HOST: postgres
-      DATABASE_PORT: "5432"
-      SSL_MODE: disable
-      S3_ENDPOINT_URL: http://rustfs:9003
+      DATABASE_HOST: host.docker.internal
+      S3_ENDPOINT_URL: http://host.docker.internal:9003
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-rustfsadmin}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-rustfsadmin}
       S3_BUCKET: ${S3_BUCKET:-lechat-app}
